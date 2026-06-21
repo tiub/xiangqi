@@ -1,0 +1,258 @@
+// ====== 用户与认证 ======
+
+export interface User {
+  id: string;
+  username: string;
+  passwordHash: string;
+  themeId: string;
+  customThemeConfig?: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+// ====== 画像 (Profile) ======
+
+export interface Profile {
+  id: string;
+  userId: string;
+  data: ProfileData;
+  vector?: number[] | null;
+  evolutionLog: EvolutionEntry[];
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface ProfileData {
+  personality?: PersonalityLayer;
+  values?: ValuesLayer;
+  aesthetics?: AestheticsLayer;
+  communication?: CommunicationLayer;
+  relationship?: RelationshipLayer;
+  contradictions?: ContradictionLayer[];
+  expression?: ExpressionLayer;
+}
+
+export interface PersonalityLayer {
+  openness?: number;
+  conscientiousness?: number;
+  extraversion?: number;
+  agreeableness?: number;
+  emotionalStability?: number;
+  attachmentStyle?: 'secure' | 'anxious' | 'avoidant' | 'disorganized';
+  notes?: string;
+}
+
+export interface ValuesLayer {
+  coreValues?: string[];
+  priorities?: Record<string, number>;
+  moralIntuition?: string;
+  worldviewAssumptions?: string[];
+}
+
+export interface AestheticsLayer {
+  sensoryPreferences?: string;
+  aestheticCategories?: string[];
+  experienceMode?: 'emotional' | 'analytical';
+  culturalAesthetic?: string;
+}
+
+export interface CommunicationLayer {
+  loveLanguages?: string[];
+  conflictStyle?: 'competing' | 'collaborating' | 'compromising' | 'avoiding' | 'accommodating';
+  socialEnergySource?: string;
+  socialEnergyDrain?: string;
+}
+
+export interface RelationshipLayer {
+  strangerPresentation?: string;
+  acquaintancePresentation?: string;
+  friendPresentation?: string;
+  closeFriendPresentation?: string;
+}
+
+export interface ContradictionLayer {
+  area: string;
+  description: string;
+  confidence: number;
+}
+
+export interface ExpressionLayer {
+  languageHabits?: string;
+  humorStyle?: string;
+  emotionalExpression?: string;
+  silenceMeaning?: string;
+}
+
+// 画像演化日志
+export interface EvolutionEntry {
+  timestamp: Date;
+  changeType: 'add' | 'update' | 'contradiction_found';
+  field: string;
+  description: string;
+  sourceMessageIds: string[];
+  previousValue?: unknown;
+  newValue?: unknown;
+}
+
+// ====== 对话 ======
+
+export type ConversationType = 'self_talk' | 'avatar_chat';
+
+export interface Conversation {
+  id: string;
+  userId: string;
+  type: ConversationType;
+  visitorId?: string | null;
+  visitorSessionId?: string | null;
+  isActive: boolean;
+  isOwnerInControl: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface Message {
+  id: string;
+  conversationId: string;
+  role: 'user' | 'assistant' | 'system' | 'avatar' | 'owner_override';
+  content: string;
+  metadata?: MessageMetadata;
+  createdAt: Date;
+}
+
+export interface MessageMetadata {
+  isDraft?: boolean;
+  profileUpdatesTriggered?: string[];
+}
+
+// ====== 主题 ======
+
+export interface ThemeDefinition {
+  id: string;
+  name: string;
+  nameZh: string;
+  description: string;
+  preview: ThemePreview;
+  tokens: ThemeTokens;
+  fonts: ThemeFonts;
+  radii: ThemeRadii;
+  shadows: ThemeShadows;
+  motion: ThemeMotion;
+  components: ThemeComponentTokens;
+  AmbientBackground?: React.ComponentType;
+}
+
+export interface ThemePreview {
+  gradient: string;
+  accentDot: string;
+}
+
+export interface ThemeTokens {
+  background: string;
+  backgroundSecondary: string;
+  surface: string;
+  surfaceElevated: string;
+  surfaceOverlay: string;
+  primary: string;
+  primaryMuted: string;
+  primaryGlow: string;
+  text: string;
+  textMuted: string;
+  textInverse: string;
+  border: string;
+  borderSubtle: string;
+  danger: string;
+  success: string;
+}
+
+export interface ThemeFonts {
+  heading: string;
+  body: string;
+  mono: string;
+}
+
+export interface ThemeRadii {
+  sm: string;
+  md: string;
+  lg: string;
+  xl: string;
+  full: string;
+}
+
+export interface ThemeShadows {
+  sm: string;
+  md: string;
+  lg: string;
+  glow: string;
+  inset: string;
+}
+
+export type EasingTuple = [number, number, number, number];
+
+export interface ThemeMotion {
+  fast: string;
+  normal: string;
+  slow: string;
+  spring: string;
+  easing: {
+    default: EasingTuple;
+    entrance: EasingTuple;
+    exit: EasingTuple;
+    bounce: EasingTuple;
+  };
+}
+
+export interface ThemeComponentTokens {
+  message: MessageThemeTokens;
+  input: InputThemeTokens;
+  button: ButtonThemeTokens;
+  sidebar: SidebarThemeTokens;
+}
+
+export interface MessageThemeTokens {
+  user: MessageVariantTokens;
+  ai: MessageVariantTokens;
+  owner: MessageVariantTokens;
+  system: MessageVariantTokens;
+  radius: string;
+  maxWidth: string;
+}
+
+export interface MessageVariantTokens {
+  background: string;
+  text: string;
+  border?: string;
+  shadow?: string;
+}
+
+export interface InputThemeTokens {
+  background: string;
+  border: string;
+  borderFocus: string;
+  text: string;
+  placeholder: string;
+  radius: string;
+}
+
+export interface ButtonThemeTokens {
+  primary: ButtonVariantTokens;
+  secondary: ButtonVariantTokens;
+  ghost: ButtonVariantTokens;
+  radius: string;
+}
+
+export interface ButtonVariantTokens {
+  background: string;
+  text: string;
+  border?: string;
+  shadow?: string;
+  hoverBackground: string;
+}
+
+export interface SidebarThemeTokens {
+  background: string;
+  border: string;
+  itemHover: string;
+  itemActive: string;
+  text: string;
+  textMuted: string;
+}
