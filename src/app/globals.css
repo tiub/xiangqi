@@ -3,6 +3,8 @@
 @theme {
   --font-sans: 'Inter', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
   --font-mono: 'Geist Mono', 'SF Mono', monospace;
+  --font-serif: 'Noto Serif SC', 'Songti SC', serif;
+  --font-wenkai: 'LXGW WenKai', 'Noto Serif SC', serif;
 }
 
 :root {
@@ -19,64 +21,97 @@
 }
 
 body {
-  transition: background-color 0.5s ease, color 0.3s ease;
+  transition: background-color 0.6s cubic-bezier(0.4, 0, 0.2, 1), color 0.4s ease;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
-/* ===== Scrollbar ===== */
+/* ===== Scrollbar — 更优雅的滚动条 ===== */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: var(--color-border);
+  background: var(--color-border, rgba(0,0,0,0.1));
   border-radius: 9999px;
+  transition: background 0.2s ease;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--color-text-muted);
+  background: var(--color-text-muted, rgba(0,0,0,0.2));
 }
 
-/* ===== Ambient animations ===== */
+/* ===== Ambient animations — 呼吸感动效 ===== */
 @keyframes twinkle {
   0%, 100% {
-    opacity: 0.3;
-    transform: scale(1);
+    opacity: 0.2;
+    transform: scale(0.8);
   }
   50% {
     opacity: 1;
-    transform: scale(1.4);
+    transform: scale(1.2);
   }
 }
 
 @keyframes float {
   0%, 100% {
+    transform: translateY(0px) translateX(0px);
+  }
+  33% {
+    transform: translateY(-8px) translateX(2px);
+  }
+  66% {
+    transform: translateY(4px) translateX(-2px);
+  }
+}
+
+@keyframes float-slow {
+  0%, 100% {
     transform: translateY(0px);
   }
   50% {
-    transform: translateY(-6px);
+    transform: translateY(-12px);
   }
 }
 
 @keyframes pulse-glow {
   0%, 100% {
-    box-shadow: 0 0 0 0 var(--color-primary-glow, rgba(232, 155, 92, 0.25));
+    box-shadow: 0 0 0 0 var(--color-primary-glow, rgba(0, 0, 0, 0.1));
+    opacity: 0.7;
   }
   50% {
-    box-shadow: 0 0 16px 4px var(--color-primary-glow, rgba(232, 155, 92, 0.25));
+    box-shadow: 0 0 24px 6px var(--color-primary-glow, rgba(0, 0, 0, 0.15));
+    opacity: 1;
+  }
+}
+
+@keyframes breathe {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.6;
+  }
+  50% {
+    transform: scale(1.05);
+    opacity: 0.9;
   }
 }
 
 @keyframes fade-in-up {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(12px);
   }
   to {
     opacity: 1;
     transform: translateY(0);
   }
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 @keyframes shimmer {
@@ -88,44 +123,130 @@ body {
   }
 }
 
+@keyframes scan-line {
+  0% {
+    transform: translateY(-100%);
+  }
+  100% {
+    transform: translateY(100vh);
+  }
+}
+
+@keyframes grid-pulse {
+  0%, 100% {
+    opacity: 0.15;
+  }
+  50% {
+    opacity: 0.3;
+  }
+}
+
+@keyframes ink-spread {
+  0% {
+    transform: scale(0.8);
+    opacity: 0;
+  }
+  30% {
+    opacity: 0.6;
+  }
+  100% {
+    transform: scale(1.4);
+    opacity: 0;
+  }
+}
+
+@keyframes cloud-drift {
+  0% {
+    transform: translateX(-10%) translateY(0);
+  }
+  50% {
+    transform: translateX(5%) translateY(-4px);
+  }
+  100% {
+    transform: translateX(10%) translateY(0);
+  }
+}
+
+@keyframes typing-dot {
+  0%, 60%, 100% {
+    transform: translateY(0);
+    opacity: 0.4;
+  }
+  30% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
+}
+
 .animate-twinkle {
   animation: twinkle 4s ease-in-out infinite;
 }
-
 .animate-float {
-  animation: float 4s ease-in-out infinite;
+  animation: float 6s ease-in-out infinite;
 }
-
+.animate-float-slow {
+  animation: float-slow 8s ease-in-out infinite;
+}
 .animate-pulse-glow {
-  animation: pulse-glow 2.5s ease-in-out infinite;
+  animation: pulse-glow 3s ease-in-out infinite;
 }
-
+.animate-breathe {
+  animation: breathe 4s ease-in-out infinite;
+}
 .animate-fade-in-up {
-  animation: fade-in-up 0.4s ease-out forwards;
+  animation: fade-in-up 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.animate-fade-in {
+  animation: fade-in 0.4s ease-out forwards;
+}
+.animate-cloud-drift {
+  animation: cloud-drift 20s ease-in-out infinite;
 }
 
 /* ===== Skeleton loading ===== */
 .skeleton {
   background: linear-gradient(
     90deg,
-    var(--color-border-subtle, #F0E9E0) 25%,
-    var(--color-border, #E8DFD3) 50%,
-    var(--color-border-subtle, #F0E9E0) 75%
+    var(--color-border-subtle, rgba(0,0,0,0.05)) 25%,
+    var(--color-border, rgba(0,0,0,0.08)) 50%,
+    var(--color-border-subtle, rgba(0,0,0,0.05)) 75%
   );
   background-size: 200% 100%;
-  animation: shimmer 1.8s ease-in-out infinite;
-  border-radius: 6px;
+  animation: shimmer 2s ease-in-out infinite;
+  border-radius: 8px;
 }
 
-/* ===== Smooth theme transitions on common properties, but not transform/opacity (Framer Motion handles those) ===== */
+/* ===== Smooth theme transitions — 主题切换平滑过渡 ===== */
 * {
-  transition-property: background-color, border-color, color, fill, stroke;
-  transition-duration: 200ms;
+  transition-property: background-color, border-color, color, fill, stroke, box-shadow;
+  transition-duration: 300ms;
   transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 /* ===== Selection ===== */
 ::selection {
-  background: var(--color-primary-glow, rgba(232, 155, 92, 0.25));
+  background: var(--color-primary-glow, rgba(0, 0, 0, 0.1));
   color: inherit;
+}
+
+/* ===== Focus visible — 更优雅的焦点样式 ===== */
+:focus-visible {
+  outline: 2px solid var(--color-primary, #000);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* ===== Utility — 文字渐变 ===== */
+.text-gradient {
+  background: linear-gradient(135deg, var(--color-primary, #000) 0%, var(--color-text, #333) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+/* ===== Utility — 玻璃质感 ===== */
+.glass {
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  background: var(--color-surface-overlay, rgba(255,255,255,0.8));
 }
