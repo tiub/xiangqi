@@ -3,11 +3,75 @@ import { getOwnerSession } from '@/lib/auth/session';
 import { db } from '@/lib/db';
 import { conversations, messages, users } from '@/lib/db/schema';
 import { eq } from 'drizzle-orm';
-import { streamChat } from '@/lib/ai/llm';
+import { streamChat, chatComplete } from '@/lib/ai/llm';
 import { buildSelfChatMessages, type SelfChatContext } from '@/lib/ai/prompts/self-chat';
 import { buildAvatarChatMessages, type AvatarChatContext } from '@/lib/ai/prompts/avatar-chat';
 import { getUserProfile, extractAndUpdateProfile } from '@/lib/ai/profile-engine';
 import { getRealisticDelay } from '@/lib/utils';
+
+// ===== 会话级 debounce timer =====
+// 访客连发 N 条消息 → 每次 clear 旧 timer 起新 timer → 最后一条之后等 800-4000ms 调 LLM
+// 这样：DB 每条独立存（无"3 变 1"），AI 看到完整 history 一次性回复
+const replyTimers = new Map<string, NodeJS.Timeout>();
+
+async function runAvatarReply(conversationId: string) {
+  replyTimers.delete(conversationId);
+
+  const convList = await db.select()
+    .from(conversations)
+    .where(eq(conversations.id, conversationId))
+    .limit(1);
+  if (convList.length === 0) return;
+  const conv = convList[0];
+
+  // 主人接管中，不调 LLM（让访客端拿不到 200 流，自然 polling 检测不到新消息）
+  if (conv.isOwnerInControl) return;
+
+  const profileResult = await getUserProfile(conv.userId);
+  const profile = profileResult?.profile ?? {};
+
+  const ownerResult = await db.select({ username: users.username })
+    .from(users)
+    .where(eq(users.id, conv.userId))
+    .limit(1);
+  const ownerName = ownerResult.length > 0 ? ownerResult[0].username : conv.userId;
+
+  const history = await db.select({ role: messages.role, content: messages.content })
+    .from(messages)
+    .where(eq(messages.conversationId, conversationId))
+    .orderBy(messages.createdAt)
+    .then(rows => rows.slice(-40));
+
+  // 找最近一条 user 消息作为本轮 user input
+  const lastUserMsg = [...history].reverse().find(m => m.role === 'user');
+  if (!lastUserMsg) return;
+
+  const avatarContext: AvatarChatContext = {
+    profile,
+    ownerName,
+    intimacyLevel: 0.3,
+    recentMessages: history,
+  };
+  const promptMessages = buildAvatarChatMessages(avatarContext, lastUserMsg.content);
+
+  // 占位
+  const aiMsgId = crypto.randomUUID();
+  await db.insert(messages).values({
+    id: aiMsgId,
+    conversationId,
+    role: 'avatar',
+    content: '',
+  });
+
+  let fullContent = '';
+  for await (const chunk of streamChat({ messages: promptMessages })) {
+    fullContent += chunk;
+  }
+
+  await db.update(messages)
+    .set({ content: fullContent })
+    .where(eq(messages.id, aiMsgId));
+}
 
 // POST: 发送消息并获取AI流式回复
 export async function POST(
@@ -81,6 +145,9 @@ export async function POST(
             content: '',
           });
 
+          // 模拟真人节奏的延迟
+          await new Promise(resolve => setTimeout(resolve, getRealisticDelay(content.length)));
+
           for await (const chunk of streamChat({ messages: promptMessages })) {
             if (closed) break;
             fullContent += chunk;
@@ -136,7 +203,7 @@ export async function POST(
 
   // 访客页的分身对话（不需要登录）
   if (conv.type === 'avatar_chat') {
-    // 保存访客或主人回复消息
+    // 1) 立即写 DB — 每条独立存，访客端 reload 后仍然是 N 条
     await db.insert(messages).values({
       id: crypto.randomUUID(),
       conversationId,
@@ -144,96 +211,27 @@ export async function POST(
       content,
     });
 
-    // 检查主人是否正在接管
+    // 2) 主人接管中 → 不调 AI，等主人输入
     if (conv.isOwnerInControl) {
-      // 主人接管中，不生成AI回复，等待主人输入
       return NextResponse.json({ status: 'waiting_for_owner' });
     }
 
-    // 获取主人的画像和用户名
-    const profileResult = await getUserProfile(conv.userId);
-    const profile = profileResult?.profile ?? {};
+    // 3) 会话级 debounce：clear 旧 timer，按最新一条长度起新 timer
+    //    访客连发 N 条 → 每条都重置 → 真正停手后 800-4000ms 调 LLM 一次性回复
+    const oldTimer = replyTimers.get(conversationId);
+    if (oldTimer) clearTimeout(oldTimer);
 
-    const ownerResult = await db.select({ username: users.username })
-      .from(users)
-      .where(eq(users.id, conv.userId))
-      .limit(1);
-    const ownerName = ownerResult.length > 0 ? ownerResult[0].username : conv.userId;
+    const delay = getRealisticDelay(content.length);
+    const timer = setTimeout(() => {
+      runAvatarReply(conversationId).catch(err => {
+        console.error('Avatar reply error:', err);
+        replyTimers.delete(conversationId);
+      });
+    }, delay);
+    replyTimers.set(conversationId, timer);
 
-    const history = await db.select({ role: messages.role, content: messages.content })
-      .from(messages)
-      .where(eq(messages.conversationId, conversationId))
-      .orderBy(messages.createdAt)
-      .then(rows => rows.slice(-40));
-
-    const avatarContext: AvatarChatContext = {
-      profile,
-      ownerName,
-      intimacyLevel: 0.3,
-      recentMessages: history,
-    };
-
-    const promptMessages = buildAvatarChatMessages(avatarContext, content);
-
-    const encoder = new TextEncoder();
-    let closed = false;
-    const stream = new ReadableStream({
-      async start(controller) {
-        let fullContent = '';
-        try {
-          const aiMsgId = crypto.randomUUID();
-          await db.insert(messages).values({
-            id: aiMsgId,
-            conversationId,
-            role: 'avatar',
-            content: '',
-          });
-
-          // 模拟真人节奏的延迟
-          await new Promise(resolve => setTimeout(resolve, getRealisticDelay(content.length)));
-
-          for await (const chunk of streamChat({ messages: promptMessages })) {
-            if (closed) break;
-            fullContent += chunk;
-            try {
-              controller.enqueue(encoder.encode(`data: ${JSON.stringify({ content: chunk })}\n\n`));
-            } catch {
-              closed = true;
-              break;
-            }
-          }
-
-          await db.update(messages)
-            .set({ content: fullContent })
-            .where(eq(messages.id, aiMsgId));
-
-          if (!closed) {
-            try {
-              controller.enqueue(encoder.encode('data: [DONE]\n\n'));
-              controller.close();
-            } catch {
-              closed = true;
-            }
-          }
-        } catch (error) {
-          console.error('Avatar streaming error:', error);
-          if (!closed) {
-            try {
-              controller.enqueue(encoder.encode(`data: ${JSON.stringify({ error: '生成失败' })}\n\n`));
-              controller.close();
-            } catch {}
-          }
-        }
-      },
-    });
-
-    return new Response(stream, {
-      headers: {
-        'Content-Type': 'text/event-stream',
-        'Cache-Control': 'no-cache',
-        Connection: 'keep-alive',
-      },
-    });
+    // 4) 立即返 200（无流）— 前端轮询 /api/conversation/:id 检测 AI 回复
+    return NextResponse.json({ status: 'queued' });
   }
 
   return NextResponse.json({ error: '未知对话类型' }, { status: 400 });
