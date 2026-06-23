@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getOwnerSession } from '@/lib/auth/session';
 import { db } from '@/lib/db';
 import { conversations, messages } from '@/lib/db/schema';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 
 // GET: 获取对话详情和消息历史
 // - 主人(session): 自己的 self_talk / avatar_chat 都可看
@@ -34,10 +34,13 @@ export async function GET(
     return NextResponse.json({ error: '对话不存在' }, { status: 404 });
   }
 
-  const msgList = await db.select()
-    .from(messages)
-    .where(eq(messages.conversationId, id))
-    .orderBy(messages.createdAt);
+  // ORDER BY createdAt 后追加 rowid 兜底 — schema 当前是秒精度，<msg> 拆出来的多条
+  // 写库时可能同秒，rowid 单调递增保证顺序稳定。
+  const msgList = await db.all<typeof messages.$inferSelect>(sql`
+    SELECT * FROM messages
+    WHERE conversation_id = ${id}
+    ORDER BY created_at ASC, rowid ASC
+  `);
 
   return NextResponse.json({
     conversation: conv,

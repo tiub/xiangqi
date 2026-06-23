@@ -3,10 +3,11 @@ import { getOwnerSession } from '@/lib/auth/session';
 import { db } from '@/lib/db';
 import { conversations, messages, users } from '@/lib/db/schema';
 import { eq } from 'drizzle-orm';
-import { streamChat, chatComplete } from '@/lib/ai/llm';
+import { streamChat } from '@/lib/ai/llm';
 import { buildSelfChatMessages, type SelfChatContext } from '@/lib/ai/prompts/self-chat';
 import { buildAvatarChatMessages, type AvatarChatContext } from '@/lib/ai/prompts/avatar-chat';
 import { getUserProfile, extractAndUpdateProfile } from '@/lib/ai/profile-engine';
+import { parseMsgTags } from '@/lib/ai/message-protocol';
 import { getRealisticDelay } from '@/lib/utils';
 
 // ===== 会话级 debounce timer =====
@@ -54,23 +55,39 @@ async function runAvatarReply(conversationId: string) {
   };
   const promptMessages = buildAvatarChatMessages(avatarContext, lastUserMsg.content);
 
-  // 占位
-  const aiMsgId = crypto.randomUUID();
-  await db.insert(messages).values({
-    id: aiMsgId,
-    conversationId,
-    role: 'avatar',
-    content: '',
-  });
-
+  // 流式累积（不向前端推流，avatar_chat 完全不流式渲染 — 等 [DONE] 一次性 reload）
   let fullContent = '';
   for await (const chunk of streamChat({ messages: promptMessages })) {
     fullContent += chunk;
   }
 
-  await db.update(messages)
-    .set({ content: fullContent })
-    .where(eq(messages.id, aiMsgId));
+  // ===== 节奏协议 Phase 2: <msg> 拆分 =====
+  // 真人聊天会拆成几条独立气泡。LLM 用 <msg> 标签包装，后端按标签拆成多条入库。
+  // - 有 <msg> 标签：每段写一条独立 avatar 消息
+  // - 没有 <msg> 标签：整段作为一条（向后兼容 + LLM 没遵守协议时的容错）
+  //
+  // 顺序稳定性：SQLite 整数时间戳是秒精度，同一次 LLM 调用的 N 条 <msg> 几乎同时
+  // 写入，createdAt 相同。读端用 ORDER BY createdAt, rowid 兜底（rowid 单调递增），
+  // 保证 N 条 <msg> 按 LLM 输出顺序稳定返回。
+  const parsed = parseMsgTags(fullContent);
+  if (parsed && parsed.length > 0) {
+    for (const msg of parsed) {
+      await db.insert(messages).values({
+        id: crypto.randomUUID(),
+        conversationId,
+        role: 'avatar',
+        content: msg.text,
+      });
+    }
+  } else {
+    // 容错：LLM 没按协议输出（漏了标签），整段作为一条
+    await db.insert(messages).values({
+      id: crypto.randomUUID(),
+      conversationId,
+      role: 'avatar',
+      content: fullContent,
+    });
+  }
 }
 
 // POST: 发送消息并获取AI流式回复
@@ -123,7 +140,6 @@ export async function POST(
     const context: SelfChatContext = {
       profile,
       recentMessages: history,
-      conversationStage: 'surface', // TODO: 根据画像丰富度动态判断
       evolutionLog: profileResult?.evolutionLog ?? [],
     };
 
