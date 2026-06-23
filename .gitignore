@@ -39,3 +39,20 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# local development artifacts (logs, sqlite db, screenshots)
+*.log
+*.db
+*.db-journal
+.screenshots/
+shots/
+/test-db.js
+
+
+# project-specific
+dev.log
+dev.err
+xiangqi.db
+.screenshots/
+shots/
+*.db
