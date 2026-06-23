@@ -1,53 +1,53 @@
 'use client';
 
 import React from 'react';
-import { motion } from 'framer-motion';
+import { motion, AnimatePresence } from 'framer-motion';
 import { useTheme } from '@/components/theme/ThemeProvider';
 
-export function TypingIndicator() {
-  const { theme } = useTheme();
-  const mt = theme.components.message;
+interface TypingIndicatorProps {
+  text?: string;
+}
 
-  const dotColors = [
-    theme.tokens.primary,
-    theme.tokens.textMuted,
-    theme.tokens.border,
-  ];
+/**
+ * 纯文字版"正在输入"提示 — 不用三个点的呼吸气泡。
+ * 真人聊天时对方不会显示"对方正在输入..."的气泡，
+ * 但会显示一个轻量的文字提示，作为"我看到消息了，在想"的可感知反馈。
+ */
+export function TypingIndicator({ text = '对方正在输入' }: TypingIndicatorProps) {
+  const { theme } = useTheme();
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      className="mb-3 flex w-fit items-center gap-1.5 self-start"
-      style={{
-        padding: '14px 18px',
-        backgroundColor: mt.ai.background,
-        border: mt.ai.border ?? 'none',
-        borderRadius: mt.radius,
-        boxShadow: mt.ai.shadow ?? 'none',
-      }}
-    >
-      {[0, 1, 2].map((i) => (
-        <motion.span
-          key={i}
-          className="block rounded-full"
+    <AnimatePresence>
+      <motion.div
+        initial={{ opacity: 0, y: 6 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, y: -4 }}
+        transition={{ duration: 0.35, ease: theme.motion.easing.entrance }}
+        className="flex items-center gap-2 py-3"
+        style={{
+          alignSelf: 'flex-start',
+        }}
+      >
+        <span
+          className="h-1.5 w-1.5 rounded-full"
           style={{
-            width: '6px',
-            height: '6px',
-            backgroundColor: dotColors[i],
-          }}
-          animate={{
-            scale: [0.6, 1, 0.6],
-            opacity: [0.3, 1, 0.3],
-          }}
-          transition={{
-            duration: 1.2,
-            repeat: Infinity,
-            delay: i * 0.2,
-            ease: 'easeInOut',
+            backgroundColor: theme.tokens.primary,
+            opacity: 0.5,
+            animation: 'breathe 2.4s ease-in-out infinite',
           }}
         />
-      ))}
-    </motion.div>
+        <span
+          className="text-[12px]"
+          style={{
+            color: theme.tokens.textMuted,
+            letterSpacing: '0.06em',
+            opacity: 0.7,
+            fontFamily: theme.fonts.body,
+          }}
+        >
+          {text}
+        </span>
+      </motion.div>
+    </AnimatePresence>
   );
 }

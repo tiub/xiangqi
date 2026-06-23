@@ -9,90 +9,110 @@ import type { Message } from '@/types';
 
 interface MessageListProps {
   messages: Array<Message & { isDraft?: boolean }>;
-  isTyping: boolean;
   emptyHint?: string;
   viewerRole?: 'user' | 'owner_override';
+  isTyping?: boolean;
+  typingText?: string;
 }
 
-export function MessageList({ messages, isTyping, emptyHint = '开始一段对话吧', viewerRole }: MessageListProps) {
+export function MessageList({
+  messages,
+  emptyHint = '开始一段对话吧',
+  viewerRole,
+  isTyping = false,
+  typingText,
+}: MessageListProps) {
   const { theme } = useTheme();
   const bottomRef = useRef<HTMLDivElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [messages, isTyping]);
 
   return (
     <div
-      className="flex flex-1 flex-col overflow-y-auto px-8 py-8"
+      ref={containerRef}
+      className="flex flex-1 flex-col overflow-y-auto"
       style={{
         backgroundColor: 'transparent',
         scrollBehavior: 'smooth',
       }}
     >
-      {messages.length === 0 && !isTyping && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          className="flex flex-1 flex-col items-center justify-center gap-4 text-center"
-        >
-          {/* 优雅的空状态图标 */}
-          <div
-            className="relative flex items-center justify-center"
-            style={{ width: '80px', height: '80px' }}
+      <div className="mx-auto flex w-full max-w-[880px] flex-col px-6 py-8 sm:px-10 xl:max-w-[960px] 2xl:max-w-[1040px]">
+        {messages.length === 0 && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.6, ease: theme.motion.easing.entrance }}
+            className="flex flex-1 flex-col items-center justify-center gap-6 py-20 text-center"
           >
-            <div
-              className="absolute inset-0 rounded-full"
+            {/* 优雅的空状态 — 呼吸的光晕 */}
+            <div className="relative flex items-center justify-center" style={{ width: '72px', height: '72px' }}>
+              <div
+                className="absolute inset-0 rounded-full"
+                style={{
+                  backgroundColor: theme.tokens.primaryMuted,
+                  animation: 'breathe 4s ease-in-out infinite',
+                }}
+              />
+              <div
+                className="absolute rounded-full"
+                style={{
+                  inset: '12px',
+                  backgroundColor: theme.tokens.primary,
+                  opacity: 0.15,
+                  animation: 'breathe 4s ease-in-out infinite reverse',
+                }}
+              />
+              <motion.span
+                className="relative text-2xl"
+                style={{ color: theme.tokens.primary, opacity: 0.8 }}
+                animate={{ y: [0, -3, 0] }}
+                transition={{ duration: 3, repeat: Infinity, ease: 'easeInOut' }}
+              >
+                ✦
+              </motion.span>
+            </div>
+            <span
+              className="text-[14px]"
               style={{
-                backgroundColor: theme.tokens.primaryMuted,
-                animation: 'pulse-glow 3s ease-in-out infinite',
+                color: theme.tokens.textMuted,
+                letterSpacing: '0.04em',
+                lineHeight: 1.8,
+                maxWidth: '320px',
               }}
-            />
-            <motion.span
-              className="relative text-3xl"
-              style={{ color: theme.tokens.primary }}
-              animate={{ y: [0, -4, 0] }}
-              transition={{ duration: 2.5, repeat: Infinity, ease: 'easeInOut' }}
             >
-              ✦
-            </motion.span>
-          </div>
-          <span
-            className="text-sm"
-            style={{
-              color: theme.tokens.textMuted,
-              letterSpacing: '0.03em',
+              {emptyHint}
+            </span>
+          </motion.div>
+        )}
+
+        {messages.map((msg, index) => (
+          <motion.div
+            key={msg.id}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{
+              duration: 0.4,
+              delay: Math.min(index * 0.03, 0.2),
+              ease: theme.motion.easing.entrance,
             }}
           >
-            {emptyHint}
-          </span>
-        </motion.div>
-      )}
+            <MessageBubble
+              role={msg.role as MessageBubbleProps['role']}
+              content={msg.content}
+              isDraft={msg.isDraft}
+              timestamp={new Date(msg.createdAt)}
+              viewerRole={viewerRole}
+            />
+          </motion.div>
+        ))}
 
-      {messages.map((msg, index) => (
-        <motion.div
-          key={msg.id}
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{
-            duration: 0.35,
-            delay: Math.min(index * 0.04, 0.3),
-            ease: theme.motion.easing.entrance,
-          }}
-        >
-          <MessageBubble
-            role={msg.role as MessageBubbleProps['role']}
-            content={msg.content}
-            isDraft={msg.isDraft}
-            timestamp={new Date(msg.createdAt)}
-            viewerRole={viewerRole}
-          />
-        </motion.div>
-      ))}
+        {isTyping && <TypingIndicator text={typingText} />}
 
-      {isTyping && <TypingIndicator />}
-
-      <div ref={bottomRef} />
+        <div ref={bottomRef} />
+      </div>
     </div>
   );
 }

@@ -11,10 +11,10 @@ interface ChatContainerProps {
   onSendMessage: (content: string) => void;
   placeholder?: string;
   modeLabel?: string;
-  disabled?: boolean;
-  isTyping?: boolean;
   emptyHint?: string;
   viewerRole?: 'user' | 'owner_override';
+  isTyping?: boolean;
+  typingText?: string;
 }
 
 export function ChatContainer({
@@ -22,36 +22,42 @@ export function ChatContainer({
   onSendMessage,
   placeholder,
   modeLabel,
-  disabled,
-  isTyping,
   emptyHint,
   viewerRole,
+  isTyping,
+  typingText,
 }: ChatContainerProps) {
   const { theme } = useTheme();
-
-  const handleSend = useCallback((content: string) => {
-    if (disabled) return;
-    onSendMessage(content);
-  }, [onSendMessage, disabled]);
 
   return (
     <div className="relative flex h-full flex-col">
       {modeLabel && (
         <div
-          className="flex items-center justify-center gap-2 px-6 py-2.5 text-center text-xs"
+          className="flex flex-shrink-0 items-center justify-center gap-2 px-6 py-2 text-center text-[11px]"
           style={{
             borderBottom: `1px solid ${theme.tokens.border}`,
             color: theme.tokens.textMuted,
-            backgroundColor: theme.tokens.surface,
-            letterSpacing: '0.05em',
+            backgroundColor: theme.tokens.surfaceOverlay,
+            backdropFilter: 'blur(20px)',
+            WebkitBackdropFilter: 'blur(20px)',
+            letterSpacing: '0.06em',
           }}
         >
-          <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: theme.tokens.primary }} />
+          <span
+            className="h-1 w-1 rounded-full"
+            style={{ backgroundColor: theme.tokens.primary, opacity: 0.6 }}
+          />
           {modeLabel}
         </div>
       )}
-      <MessageList messages={messages} isTyping={isTyping ?? false} emptyHint={emptyHint} viewerRole={viewerRole} />
-      <ChatInput onSend={handleSend} placeholder={placeholder} disabled={disabled} />
+      <MessageList
+        messages={messages}
+        emptyHint={emptyHint}
+        viewerRole={viewerRole}
+        isTyping={isTyping}
+        typingText={typingText}
+      />
+      <ChatInput onSend={onSendMessage} placeholder={placeholder} />
     </div>
   );
 }

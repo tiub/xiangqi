@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useRef, useCallback } from 'react';
-import { Send, CornerDownLeft } from 'lucide-react';
+import { Send } from 'lucide-react';
 import { useTheme } from '@/components/theme/ThemeProvider';
 
 interface ChatInputProps {
@@ -48,22 +48,24 @@ export function ChatInput({ onSend, disabled, placeholder = '输入消息...' }:
 
   return (
     <div
-      className="px-8 py-5"
+      className="flex-shrink-0 px-6 pb-5 pt-3 sm:px-10"
       style={{
         borderTop: `1px solid ${theme.tokens.border}`,
-        backgroundColor: theme.tokens.surface,
+        backgroundColor: theme.tokens.surfaceOverlay,
+        backdropFilter: 'blur(20px) saturate(180%)',
+        WebkitBackdropFilter: 'blur(20px) saturate(180%)',
       }}
     >
       <div
-        className="flex items-end gap-3 p-2.5 transition-all"
+        className="mx-auto flex max-w-[880px] items-end gap-2.5 p-2 transition-all duration-300 xl:max-w-[960px] 2xl:max-w-[1040px]"
         style={{
           backgroundColor: t.background,
           borderColor: focused ? t.borderFocus : t.border,
           borderRadius: t.radius,
           border: `1.5px solid ${focused ? t.borderFocus : t.border}`,
           boxShadow: focused
-            ? `0 0 0 3px ${theme.tokens.primaryGlow}`
-            : '0 1px 3px rgba(0,0,0,0.04)',
+            ? `0 0 0 3px ${theme.tokens.primaryGlow}, ${theme.shadows.sm}`
+            : theme.shadows.sm,
         }}
       >
         <textarea
@@ -76,7 +78,7 @@ export function ChatInput({ onSend, disabled, placeholder = '输入消息...' }:
           placeholder={placeholder}
           disabled={disabled}
           rows={1}
-          className="flex-1 resize-none bg-transparent py-3 pl-4 pr-2 text-[15px] outline-none"
+          className="flex-1 resize-none bg-transparent py-2.5 pl-4 pr-2 text-[15px] outline-none"
           style={{
             color: t.text,
             fontFamily: 'var(--font-body)',
@@ -88,35 +90,37 @@ export function ChatInput({ onSend, disabled, placeholder = '输入消息...' }:
         <button
           onClick={handleSubmit}
           disabled={!canSend}
-          className="flex items-center justify-center gap-2 px-5 py-3 text-sm font-medium transition-all disabled:cursor-not-allowed"
+          aria-label="发送"
+          className="flex flex-shrink-0 items-center justify-center transition-all duration-200 disabled:cursor-not-allowed"
           style={{
+            width: '38px',
+            height: '38px',
             borderRadius: bt.radius,
             background: canSend ? (bt.primary.background as string) : theme.tokens.border,
             color: canSend ? bt.primary.text : theme.tokens.textMuted,
             boxShadow: canSend ? (bt.primary.shadow ?? 'none') : 'none',
+            transform: canSend ? 'scale(1)' : 'scale(0.95)',
           }}
           onMouseEnter={(e) => {
             if (canSend) {
-              const hoverBg = bt.primary.hoverBackground as string;
-              e.currentTarget.style.background = hoverBg;
-              e.currentTarget.style.transform = 'translateY(-1px)';
-              e.currentTarget.style.boxShadow = `0 4px 16px rgba(0,0,0,0.12)`;
+              e.currentTarget.style.background = bt.primary.hoverBackground as string;
+              e.currentTarget.style.transform = 'scale(1.05)';
             }
           }}
           onMouseLeave={(e) => {
             if (canSend) {
               e.currentTarget.style.background = bt.primary.background as string;
-              e.currentTarget.style.transform = 'none';
-              e.currentTarget.style.boxShadow = bt.primary.shadow ?? 'none';
+              e.currentTarget.style.transform = 'scale(1)';
             }
           }}
         >
           <Send size={15} />
-          <span className="hidden sm:inline">发送</span>
-          <CornerDownLeft size={12} className="opacity-50" />
         </button>
       </div>
-      <div className="mt-2.5 text-center text-[11px]" style={{ color: theme.tokens.textMuted, letterSpacing: '0.05em', opacity: 0.7 }}>
+      <div
+        className="mx-auto mt-2 max-w-[880px] text-center text-[10px] xl:max-w-[960px] 2xl:max-w-[1040px]"
+        style={{ color: theme.tokens.textMuted, letterSpacing: '0.06em', opacity: 0.5 }}
+      >
         Enter 发送 · Shift + Enter 换行
       </div>
     </div>

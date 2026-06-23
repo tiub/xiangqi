@@ -29,37 +29,64 @@ export function MessageBubble({ role, content, isDraft, timestamp, viewerRole = 
   if (isMe) variant = mt.user;
   if (isSystem) variant = mt.system;
 
+  // 系统消息：居中、轻量、像低语
+  if (isSystem) {
+    return (
+      <motion.div
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.4, ease: theme.motion.easing.entrance }}
+        className="flex w-full justify-center"
+        style={{ marginBottom: '12px' }}
+      >
+        <span
+          className="text-[12px]"
+          style={{
+            color: variant.text,
+            opacity: 0.7,
+            letterSpacing: '0.05em',
+            fontFamily: 'var(--font-body)',
+          }}
+        >
+          {content}
+        </span>
+      </motion.div>
+    );
+  }
+
   return (
     <motion.div
-      initial={{ opacity: 0, y: 10 }}
+      initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.35, ease: theme.motion.easing.entrance }}
+      transition={{ duration: 0.4, ease: theme.motion.easing.entrance }}
       className="flex w-full flex-col"
-      style={{ alignItems: isMe ? 'flex-end' : 'flex-start', marginBottom: '14px' }}
+      style={{ alignItems: isMe ? 'flex-end' : 'flex-start', marginBottom: '16px' }}
     >
       <div
-        className="relative text-[15px] leading-relaxed"
+        className="relative text-[15px]"
         style={{
           maxWidth: mt.maxWidth,
-          padding: isSystem ? '4px 12px' : '12px 16px',
-          borderRadius: isSystem ? '9999px' : mt.radius,
+          padding: '11px 16px',
+          borderRadius: mt.radius,
           backgroundColor: variant.background,
           color: variant.text,
           border: variant.border ?? 'none',
           boxShadow: isDraft ? 'none' : (variant.shadow ?? 'none'),
-          opacity: isDraft ? 0.55 : 1,
+          opacity: isDraft ? 0.5 : 1,
           outline: isDraft ? `1px dashed ${theme.tokens.border}` : 'none',
-          outlineOffset: isDraft ? '2px' : 0,
+          outlineOffset: isDraft ? '3px' : 0,
           wordBreak: 'break-word',
           fontFamily: 'var(--font-body)',
+          lineHeight: 1.65,
+          letterSpacing: '0.01em',
         }}
       >
         {content}
       </div>
       {timestamp && !isSystem && (
         <span
-          className="mt-1 text-[11px]"
-          style={{ color: theme.tokens.textMuted, opacity: 0.7 }}
+          className="mt-1.5 text-[10px]"
+          style={{ color: theme.tokens.textMuted, opacity: 0.5, letterSpacing: '0.03em' }}
         >
           {timestamp.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}
         </span>
