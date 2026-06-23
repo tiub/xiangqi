@@ -63,7 +63,7 @@ async function runAvatarReply(conversationId: string) {
 
   // ===== 节奏协议 Phase 2: <msg> 拆分 =====
   // 真人聊天会拆成几条独立气泡。LLM 用 <msg> 标签包装，后端按标签拆成多条入库。
-  // - 有 <msg> 标签：每段写一条独立 avatar 消息
+  // - 有 <msg> 标签：每段写一条独立 avatar 消息，每条之间随机 sleep 200-1500ms
   // - 没有 <msg> 标签：整段作为一条（向后兼容 + LLM 没遵守协议时的容错）
   //
   // 顺序稳定性：SQLite 整数时间戳是秒精度，同一次 LLM 调用的 N 条 <msg> 几乎同时
@@ -71,12 +71,19 @@ async function runAvatarReply(conversationId: string) {
   // 保证 N 条 <msg> 按 LLM 输出顺序稳定返回。
   const parsed = parseMsgTags(fullContent);
   if (parsed && parsed.length > 0) {
-    for (const msg of parsed) {
+    for (let i = 0; i < parsed.length; i++) {
+      // 后端随机 sleep 200-1500ms，模拟真人连发的时间间隔
+      // 访客端 polling 1.2s → 可能一次 poll 拿到 0-2 条，也可能一次拿全部
+      // 这恰好是真人感：真人发 3 条也是"刷一次看到几条"的节奏
+      if (i > 0) {
+        const pause = 200 + Math.random() * 1300; // 200-1500ms
+        await new Promise(resolve => setTimeout(resolve, pause));
+      }
       await db.insert(messages).values({
         id: crypto.randomUUID(),
         conversationId,
         role: 'avatar',
-        content: msg.text,
+        content: parsed[i].text,
       });
     }
   } else {
