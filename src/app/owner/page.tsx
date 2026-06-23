@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
-import { MessageCircle, User, Users, Sparkles } from 'lucide-react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { MessageCircle, User, Users, PanelLeftClose, PanelLeftOpen, Mail } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useTheme } from '@/components/theme/ThemeProvider';
 import { ThemeSwitcher } from '@/components/theme/ThemeSwitcher';
@@ -13,6 +13,13 @@ import { VisitorConversationDetail } from '@/components/visitor/VisitorConversat
 
 type Mode = 'self-talk' | 'profile' | 'visitors';
 
+// localStorage 键 — 持久化后台页面状态，刷新后保持原位
+const STORAGE_KEYS = {
+  mode: 'xiangqi_owner_mode',
+  activeVisitorId: 'xiangqi_owner_active_visitor_id',
+  sidebarCollapsed: 'xiangqi_owner_sidebar_collapsed',
+};
+
 export default function OwnerPage() {
   const { theme } = useTheme();
   const [showLogin, setShowLogin] = useState(true);
@@ -21,6 +28,41 @@ export default function OwnerPage() {
   const [activeVisitor, setActiveVisitor] = useState<VisitorItem | null>(null);
   const [visitorRefreshKey, setVisitorRefreshKey] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  // 标记是否已挂载，避免挂载时的 effect 把 localStorage 的值清掉
+  const ownerMounted = useRef(false);
+
+  // 启动时从 localStorage 恢复 mode
+  useEffect(() => {
+    try {
+      const savedMode = localStorage.getItem(STORAGE_KEYS.mode);
+      if (savedMode && ['self-talk', 'profile', 'visitors'].includes(savedMode)) {
+        setMode(savedMode as Mode);
+      }
+    } catch {}
+  }, []);
+
+  // mode 变化时写回
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.mode, mode);
+    } catch {}
+  }, [mode]);
+
+  // activeVisitor 变化时只记 id，刷新后由访客列表重新匹配
+  // 首次挂载时不写 — 防止把 localStorage 里的 id 在恢复前清掉
+  useEffect(() => {
+    if (!ownerMounted.current) {
+      ownerMounted.current = true;
+      return;
+    }
+    try {
+      if (activeVisitor) {
+        localStorage.setItem(STORAGE_KEYS.activeVisitorId, activeVisitor.id);
+      } else {
+        localStorage.removeItem(STORAGE_KEYS.activeVisitorId);
+      }
+    } catch {}
+  }, [activeVisitor]);
 
   useEffect(() => {
     async function checkAuth() {
@@ -98,78 +140,89 @@ export default function OwnerPage() {
   }
 
   const navItems: { key: Mode; label: string; icon: React.ReactNode }[] = [
-    { key: 'self-talk', label: '自我对话', icon: <MessageCircle size={20} /> },
-    { key: 'profile', label: '我的画像', icon: <User size={20} /> },
-    { key: 'visitors', label: '访客', icon: <Users size={20} /> },
+    { key: 'self-talk', label: '自我对话', icon: <MessageCircle size={15} /> },
+    { key: 'profile', label: '我的画像', icon: <User size={15} /> },
+    { key: 'visitors', label: '访客', icon: <Users size={15} /> },
   ];
 
   return (
     <div
-      className="flex h-screen overflow-hidden"
+      className="flex h-screen flex-col overflow-hidden"
       style={{
         backgroundColor: theme.tokens.background,
         color: theme.tokens.text,
         fontFamily: theme.fonts.body,
       }}
     >
-      {/* 左侧导航边栏 */}
-      <aside
-        className="flex w-[80px] flex-shrink-0 flex-col items-center"
+      {/* 顶部栏 — 极简，居中tabs + 右侧主题切换 */}
+      <header
+        className="flex flex-shrink-0 items-center justify-between px-6"
         style={{
-          borderRight: `1px solid ${theme.tokens.border}`,
-          backgroundColor: theme.tokens.surface,
+          height: '56px',
+          borderBottom: `1px solid ${theme.tokens.border}`,
+          backgroundColor: theme.tokens.surfaceOverlay,
+          backdropFilter: 'blur(20px) saturate(180%)',
+          WebkitBackdropFilter: 'blur(20px) saturate(180%)',
         }}
       >
-        <div className="flex h-[72px] w-full items-center justify-center">
-          <Sparkles size={24} style={{ color: theme.tokens.primary }} />
+        {/* 左侧 Logo */}
+        <div className="flex w-[120px] items-center">
+          <span
+            className="text-[18px] font-semibold"
+            style={{
+              color: theme.tokens.text,
+              letterSpacing: '0.08em',
+              fontFamily: theme.fonts.heading,
+            }}
+          >
+            相期
+          </span>
         </div>
 
-        <nav className="flex w-full flex-1 flex-col items-center gap-1.5 px-2.5 py-4">
+        {/* 中间导航 tabs — 胶囊式 */}
+        <nav
+          className="flex items-center gap-1 rounded-full p-1"
+          style={{
+            backgroundColor: theme.tokens.backgroundSecondary,
+          }}
+        >
           {navItems.map((item) => {
             const active = mode === item.key;
             return (
               <button
                 key={item.key}
                 onClick={() => { setMode(item.key); if (item.key !== 'visitors') setActiveVisitor(null); }}
-                className="group relative flex w-full flex-col items-center gap-1.5 rounded-xl py-3.5 transition-all duration-200"
+                className="relative flex items-center gap-1.5 px-4 py-1.5 text-[13px] font-medium transition-colors duration-200"
                 style={{
-                  backgroundColor: active ? theme.tokens.primaryMuted : 'transparent',
-                  color: active ? theme.tokens.primary : theme.tokens.textMuted,
-                }}
-                onMouseEnter={(e) => {
-                  if (!active) {
-                    e.currentTarget.style.backgroundColor = theme.tokens.backgroundSecondary;
-                    const icon = e.currentTarget.querySelector('svg') as SVGSVGElement | null;
-                    if (icon) icon.style.transform = 'scale(1.12)';
-                  }
-                }}
-                onMouseLeave={(e) => {
-                  if (!active) {
-                    e.currentTarget.style.backgroundColor = 'transparent';
-                    const icon = e.currentTarget.querySelector('svg') as SVGSVGElement | null;
-                    if (icon) icon.style.transform = 'scale(1)';
-                  }
+                  color: active ? theme.tokens.text : theme.tokens.textMuted,
+                  borderRadius: '9999px',
                 }}
               >
-                <span style={{ transition: 'transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1)' }}>{item.icon}</span>
-                <span className="text-[10px] font-medium" style={{ letterSpacing: '0.03em' }}>{item.label}</span>
                 {active && (
                   <motion.div
-                    layoutId="owner-nav-indicator"
-                    className="absolute left-0 top-1/2 h-7 w-[3px] -translate-y-1/2 rounded-r-full"
-                    style={{ backgroundColor: theme.tokens.primary }}
-                    transition={{ type: 'spring', stiffness: 400, damping: 30 }}
+                    layoutId="owner-nav-pill"
+                    className="absolute inset-0 rounded-full"
+                    style={{
+                      backgroundColor: theme.tokens.surface,
+                      boxShadow: theme.shadows.sm,
+                    }}
+                    transition={{ type: 'spring', stiffness: 400, damping: 32 }}
                   />
                 )}
+                <span className="relative flex items-center gap-1.5">
+                  {item.icon}
+                  {item.label}
+                </span>
               </button>
             );
           })}
         </nav>
 
-        <div className="flex w-full flex-col items-center gap-3 border-t px-2.5 py-5" style={{ borderColor: theme.tokens.border }}>
+        {/* 右侧主题切换 */}
+        <div className="flex w-[120px] justify-end">
           <ThemeSwitcher compact />
         </div>
-      </aside>
+      </header>
 
       {/* 主工作区 */}
       <main className="relative flex flex-1 overflow-hidden">
@@ -177,10 +230,10 @@ export default function OwnerPage() {
           {mode === 'self-talk' && (
             <motion.section
               key="self-talk"
-              initial={{ opacity: 0, x: 16 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -16 }}
-              transition={{ duration: 0.3, ease: theme.motion.easing.entrance }}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.35, ease: theme.motion.easing.entrance }}
               className="flex h-full w-full"
             >
               <SelfTalkPanel onError={setError} />
@@ -190,33 +243,36 @@ export default function OwnerPage() {
           {mode === 'profile' && (
             <motion.section
               key="profile"
-              initial={{ opacity: 0, x: 16 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -16 }}
-              transition={{ duration: 0.3, ease: theme.motion.easing.entrance }}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.35, ease: theme.motion.easing.entrance }}
               className="h-full w-full overflow-y-auto"
             >
-              <div className="mx-auto max-w-3xl px-10 py-12">
+              <div className="mx-auto max-w-3xl px-6 py-12 sm:px-10">
                 <div className="mb-10 flex items-end justify-between">
-                  <h1
-                    className="text-[28px] font-semibold"
-                    style={{
-                      color: theme.tokens.text,
-                      letterSpacing: '-0.02em',
-                      lineHeight: 1.2,
-                    }}
-                  >
-                    我的画像
-                  </h1>
-                  <span
-                    className="text-[13px]"
-                    style={{
-                      color: theme.tokens.textMuted,
-                      letterSpacing: '0.04em',
-                    }}
-                  >
-                    AI 对我的理解
-                  </span>
+                  <div>
+                    <h1
+                      className="text-[26px] font-semibold"
+                      style={{
+                        color: theme.tokens.text,
+                        letterSpacing: '0.02em',
+                        lineHeight: 1.3,
+                        fontFamily: theme.fonts.heading,
+                      }}
+                    >
+                      我的画像
+                    </h1>
+                    <p
+                      className="mt-1.5 text-[13px]"
+                      style={{
+                        color: theme.tokens.textMuted,
+                        letterSpacing: '0.04em',
+                      }}
+                    >
+                      AI 对你的理解，源于你们的对话
+                    </p>
+                  </div>
                 </div>
                 <ProfilePanel userId="" onTalkAbout={() => setMode('self-talk')} />
               </div>
@@ -226,10 +282,10 @@ export default function OwnerPage() {
           {mode === 'visitors' && (
             <motion.section
               key="visitors"
-              initial={{ opacity: 0, x: 16 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -16 }}
-              transition={{ duration: 0.3, ease: theme.motion.easing.entrance }}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.35, ease: theme.motion.easing.entrance }}
               className="flex h-full w-full"
             >
               <VisitorsWorkspace
@@ -265,6 +321,12 @@ export default function OwnerPage() {
 
 // ====== 访客工作区 ======
 
+interface NewMessageBubble {
+  visitorId: string;
+  label: string;
+  preview: string;
+}
+
 function VisitorsWorkspace({
   activeVisitor,
   onSelectVisitor,
@@ -277,32 +339,237 @@ function VisitorsWorkspace({
   refreshKey: number;
 }) {
   const { theme } = useTheme();
+  const [visitors, setVisitors] = useState<VisitorItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [bubble, setBubble] = useState<NewMessageBubble | null>(null);
+
+  // 已知时间戳：visitorId → lastMessageAt 毫秒数
+  const knownTimestamps = useRef<Map<string, number>>(new Map());
+  // 是否首次加载（首次不触发气泡）
+  const isFirstLoad = useRef(true);
+  // 当前活跃访客 ID 的 ref（避免轮询 effect 频繁重建）
+  const activeVisitorIdRef = useRef<string | null>(null);
+  // 是否已尝试恢复刷新前的访客选择（避免重复触发）
+  const hasRestoredVisitor = useRef(false);
+
+  // 从 localStorage 恢复侧栏折叠状态
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.sidebarCollapsed);
+      if (saved === 'true') setSidebarCollapsed(true);
+    } catch {}
+  }, []);
+
+  // 侧栏折叠状态写回
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.sidebarCollapsed, String(sidebarCollapsed));
+    } catch {}
+  }, [sidebarCollapsed]);
+
+  useEffect(() => {
+    activeVisitorIdRef.current = activeVisitor?.id ?? null;
+    // 切换访客时，清除该访客的气泡
+    if (bubble && activeVisitor && bubble.visitorId === activeVisitor.id) {
+      setBubble(null);
+    }
+  }, [activeVisitor]);
+
+  // 拉取 + 轮询
+  useEffect(() => {
+    let mounted = true;
+
+    async function loadVisitors(isPoll: boolean) {
+      try {
+        const res = await fetch('/api/visitor');
+        if (!res.ok) throw new Error('加载失败');
+        const data = await res.json();
+        if (!mounted) return;
+        const newVisitors: VisitorItem[] = data.visitors ?? [];
+
+        // 首次拉取时，如果 localStorage 中有刷新前选中的访客 id，则尝试恢复
+        if (!isPoll && !hasRestoredVisitor.current) {
+          hasRestoredVisitor.current = true;
+          try {
+            const savedVisitorId = localStorage.getItem(STORAGE_KEYS.activeVisitorId);
+            if (savedVisitorId) {
+              const matched = newVisitors.find(v => v.id === savedVisitorId);
+              if (matched) onSelectVisitor(matched);
+            }
+          } catch {}
+        }
+
+        // 检测新消息（非首次、非当前活跃访客）
+        if (!isFirstLoad.current) {
+          const currentActiveId = activeVisitorIdRef.current;
+          for (const v of newVisitors) {
+            if (v.id === currentActiveId) continue;
+            const known = knownTimestamps.current.get(v.id) || 0;
+            const current = v.lastMessageAt ? new Date(v.lastMessageAt).getTime() : 0;
+            if (current > known && current > 0) {
+              const preview = v.lastMessage?.content
+                ? v.lastMessage.content.slice(0, 36) + (v.lastMessage.content.length > 36 ? '…' : '')
+                : '（新消息）';
+              setBubble({ visitorId: v.id, label: v.label, preview });
+              break;
+            }
+          }
+        }
+
+        // 更新已知时间戳
+        for (const v of newVisitors) {
+          const ts = v.lastMessageAt ? new Date(v.lastMessageAt).getTime() : 0;
+          knownTimestamps.current.set(v.id, ts);
+        }
+
+        setVisitors(newVisitors);
+        isFirstLoad.current = false;
+      } catch (err) {
+        if (mounted && !isPoll) setError((err as Error).message);
+      } finally {
+        if (mounted && !isPoll) setLoading(false);
+      }
+    }
+
+    loadVisitors(false);
+    const interval = setInterval(() => loadVisitors(true), 12000);
+    return () => {
+      mounted = false;
+      clearInterval(interval);
+    };
+  }, [refreshKey, onSelectVisitor]);
+
+  // 气泡 8 秒后自动消失
+  useEffect(() => {
+    if (!bubble) return;
+    const timer = setTimeout(() => setBubble(null), 8000);
+    return () => clearTimeout(timer);
+  }, [bubble]);
+
+  const handleBubbleClick = useCallback(() => {
+    if (!bubble) return;
+    const v = visitors.find(x => x.id === bubble.visitorId);
+    if (v) onSelectVisitor(v);
+    setBubble(null);
+  }, [bubble, visitors, onSelectVisitor]);
 
   return (
     <>
+      {/* 侧栏 — 可收起 */}
+      <AnimatePresence initial={false}>
+        {!sidebarCollapsed && (
+          <motion.div
+            initial={{ width: 300, opacity: 1 }}
+            animate={{ width: 300, opacity: 1 }}
+            exit={{ width: 0, opacity: 0 }}
+            transition={{ duration: 0.3, ease: theme.motion.easing.entrance }}
+            className="flex h-full flex-shrink-0 flex-col overflow-hidden"
+            style={{
+              borderRight: `1px solid ${theme.tokens.border}`,
+              backgroundColor: theme.tokens.surface,
+            }}
+          >
+            <div
+              className="flex flex-shrink-0 items-center justify-between px-5 py-4"
+              style={{ borderBottom: `1px solid ${theme.tokens.border}` }}
+            >
+              <span
+                className="text-[13px] font-medium"
+                style={{
+                  color: theme.tokens.textMuted,
+                  letterSpacing: '0.06em',
+                  fontFamily: theme.fonts.heading,
+                }}
+              >
+                来信
+              </span>
+              <button
+                onClick={() => setSidebarCollapsed(true)}
+                className="flex items-center justify-center transition-colors"
+                style={{
+                  width: '28px',
+                  height: '28px',
+                  borderRadius: 'var(--radius-sm)',
+                  border: 'none',
+                  backgroundColor: 'transparent',
+                  color: theme.tokens.textMuted,
+                  cursor: 'pointer',
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.backgroundColor = theme.tokens.backgroundSecondary;
+                  e.currentTarget.style.color = theme.tokens.text;
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.backgroundColor = 'transparent';
+                  e.currentTarget.style.color = theme.tokens.textMuted;
+                }}
+                title="收起来信"
+              >
+                <PanelLeftClose size={15} />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto">
+              <VisitorList
+                visitors={visitors}
+                loading={loading}
+                error={error}
+                onSelect={onSelectVisitor}
+                activeVisitorId={activeVisitor?.id}
+              />
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* 收起后的展开按钮 — 竖排细栏 */}
+      <AnimatePresence initial={false}>
+        {sidebarCollapsed && (
+          <motion.button
+            initial={{ width: 0, opacity: 0 }}
+            animate={{ width: 44, opacity: 1 }}
+            exit={{ width: 0, opacity: 0 }}
+            transition={{ duration: 0.3, ease: theme.motion.easing.entrance }}
+            onClick={() => setSidebarCollapsed(false)}
+            className="flex h-full flex-shrink-0 flex-col items-center gap-3 overflow-hidden pt-4"
+            style={{
+              borderRight: `1px solid ${theme.tokens.border}`,
+              backgroundColor: theme.tokens.surface,
+              cursor: 'pointer',
+            }}
+            title="展开来信"
+          >
+            <span
+              className="flex items-center justify-center"
+              style={{
+                width: '28px',
+                height: '28px',
+                borderRadius: 'var(--radius-sm)',
+                backgroundColor: theme.tokens.primaryMuted,
+                color: theme.tokens.primary,
+              }}
+            >
+              <PanelLeftOpen size={15} />
+            </span>
+            <span
+              style={{
+                writingMode: 'vertical-rl',
+                fontSize: '11px',
+                color: theme.tokens.textMuted,
+                letterSpacing: '0.15em',
+                fontFamily: theme.fonts.heading,
+              }}
+            >
+              来信
+            </span>
+          </motion.button>
+        )}
+      </AnimatePresence>
+
+      {/* 对话区 */}
       <div
-        className="flex h-full w-[280px] flex-shrink-0 flex-col"
-        style={{
-          borderRight: `1px solid ${theme.tokens.border}`,
-          backgroundColor: theme.tokens.surface,
-        }}
-      >
-        <div
-          className="px-4 py-3.5 text-sm font-medium"
-          style={{
-            borderBottom: `1px solid ${theme.tokens.border}`,
-            color: theme.tokens.text,
-            letterSpacing: '0.03em',
-          }}
-        >
-          访客列表
-        </div>
-        <div className="flex-1 overflow-y-auto">
-          <VisitorList onSelect={onSelectVisitor} refreshKey={refreshKey} />
-        </div>
-      </div>
-      <div
-        className="flex flex-1 overflow-hidden"
+        className="relative flex flex-1 overflow-hidden"
         style={{ backgroundColor: theme.tokens.backgroundSecondary }}
       >
         {activeVisitor && activeVisitor.latestConversationId ? (
@@ -314,19 +581,105 @@ function VisitorsWorkspace({
             onUpdate={onVisitorUpdate}
           />
         ) : (
-          <div
-            className="flex flex-1 items-center justify-center text-sm"
-            style={{ color: theme.tokens.textMuted }}
-          >
-            从左侧选择一个访客查看对话
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center">
+            <div
+              className="flex items-center justify-center rounded-full"
+              style={{
+                width: '56px',
+                height: '56px',
+                backgroundColor: theme.tokens.primaryMuted,
+              }}
+            >
+              <Users size={22} style={{ color: theme.tokens.primary, opacity: 0.6 }} />
+            </div>
+            <span className="text-[14px]" style={{ color: theme.tokens.textMuted }}>
+              从左侧选择一位访客
+            </span>
+            <span className="text-[12px]" style={{ color: theme.tokens.textMuted, opacity: 0.6 }}>
+              查看与TA的对话，随时可以接管
+            </span>
           </div>
         )}
+
+        {/* 新消息气泡 */}
+        <AnimatePresence>
+          {bubble && (
+            <motion.button
+              initial={{ opacity: 0, y: 24, scale: 0.9 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 24, scale: 0.9 }}
+              transition={{ duration: 0.35, ease: theme.motion.easing.entrance }}
+              onClick={handleBubbleClick}
+              className="absolute bottom-6 left-1/2 z-50 flex items-center gap-3 px-4 py-3 text-left"
+              style={{
+                transform: 'translateX(-50%)',
+                backgroundColor: theme.tokens.surface,
+                border: `1px solid ${theme.tokens.border}`,
+                borderRadius: 'var(--radius-lg)',
+                boxShadow: theme.shadows.lg,
+                backdropFilter: 'blur(20px) saturate(180%)',
+                WebkitBackdropFilter: 'blur(20px) saturate(180%)',
+                cursor: 'pointer',
+                maxWidth: 'calc(100% - 48px)',
+              }}
+            >
+              <span
+                className="flex flex-shrink-0 items-center justify-center"
+                style={{
+                  width: '32px',
+                  height: '32px',
+                  borderRadius: 'var(--radius-md)',
+                  backgroundColor: theme.tokens.primaryMuted,
+                  color: theme.tokens.primary,
+                }}
+              >
+                <Mail size={15} />
+              </span>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div
+                  style={{
+                    fontSize: '12.5px',
+                    fontWeight: 500,
+                    color: theme.tokens.text,
+                    fontFamily: theme.fonts.heading,
+                    letterSpacing: '0.02em',
+                  }}
+                >
+                  {bubble.label} 来信
+                </div>
+                <div
+                  style={{
+                    fontSize: '11.5px',
+                    color: theme.tokens.textMuted,
+                    marginTop: '2px',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                    maxWidth: '220px',
+                  }}
+                >
+                  {bubble.preview}
+                </div>
+              </div>
+              <span
+                className="animate-breathe"
+                style={{
+                  width: '6px',
+                  height: '6px',
+                  borderRadius: '50%',
+                  backgroundColor: theme.tokens.primary,
+                  flexShrink: 0,
+                }}
+              />
+            </motion.button>
+          )}
+        </AnimatePresence>
       </div>
     </>
   );
 }
 
-// ====== LoginForm 内联组件 ======
+// ====== LoginForm — 进入相期的世界 ======
 
 function LoginForm({
   onLogin,
@@ -360,8 +713,6 @@ function LoginForm({
     if (e.key === 'Enter') handleSubmit();
   };
 
-  const titleChars = '相期'.split('');
-
   return (
     <div
       className="flex h-screen items-center justify-center px-4"
@@ -370,56 +721,52 @@ function LoginForm({
         fontFamily: theme.fonts.body,
       }}
     >
-      {/* 背景装饰 */}
-      <div className="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
-        <div
-          className="absolute -left-[15%] -top-[15%] h-[50vh] w-[50vh] rounded-full opacity-20 blur-[100px]"
-          style={{ background: `radial-gradient(circle, ${theme.tokens.primary} 0%, transparent 70%)` }}
-        />
-        <div
-          className="absolute -right-[10%] bottom-[10%] h-[40vh] w-[40vh] rounded-full opacity-15 blur-[80px]"
-          style={{ background: `radial-gradient(circle, ${theme.tokens.primary} 0%, transparent 70%)` }}
-        />
-      </div>
-
       <div
-        className="w-full max-w-[380px] p-10 sm:p-12"
+        className="w-full max-w-[400px] p-10 sm:p-12"
         style={{
-          backgroundColor: theme.tokens.surface,
+          backgroundColor: theme.tokens.surfaceOverlay,
           borderRadius: 'var(--radius-xl)',
           border: `1px solid ${theme.tokens.border}`,
-          boxShadow: `${theme.shadows.lg}, 0 0 80px rgba(0,0,0,0.04)`,
+          boxShadow: `${theme.shadows.lg}`,
+          backdropFilter: 'blur(40px) saturate(180%)',
+          WebkitBackdropFilter: 'blur(40px) saturate(180%)',
         }}
       >
-        <div className="mb-3 flex items-center justify-center gap-1.5">
-          {titleChars.map((char, i) => (
-            <span
-              key={i}
-              className="text-[32px] font-bold"
-              style={{
-                color: theme.tokens.text,
-                letterSpacing: '4px',
-                animation: `fade-in-up 0.6s cubic-bezier(0.34, 1.56, 0.64, 1) ${0.1 + i * 0.18}s both`,
-                opacity: 0,
-              }}
-            >
-              {char}
-            </span>
-          ))}
+        {/* 标题 — 相期 */}
+        <div className="mb-2 flex items-center justify-center">
+          <motion.h1
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.6, ease: theme.motion.easing.entrance }}
+            className="text-[36px] font-semibold"
+            style={{
+              color: theme.tokens.text,
+              letterSpacing: '0.15em',
+              fontFamily: theme.fonts.heading,
+            }}
+          >
+            相期
+          </motion.h1>
         </div>
-        <p
-          className="mb-10 text-center text-[13px]"
+        <motion.p
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 0.6, delay: 0.3, ease: 'easeOut' }}
+          className="mb-10 text-center text-[12px]"
           style={{
             color: theme.tokens.textMuted,
-            letterSpacing: '0.06em',
-            animation: 'fade-in-up 0.5s ease-out 0.5s both',
-            opacity: 0,
+            letterSpacing: '0.15em',
           }}
         >
-          {isSetup ? '首次使用，请创建你的账户' : '欢迎回来'}
-        </p>
+          {isSetup ? '初次相见，创建你的空间' : '欢迎回来'}
+        </motion.p>
 
-        <div className="flex flex-col gap-5">
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.5, delay: 0.4, ease: theme.motion.easing.entrance }}
+          className="flex flex-col gap-4"
+        >
           <input
             value={username}
             onChange={e => setUsername(e.target.value)}
@@ -428,7 +775,7 @@ function LoginForm({
             disabled={loading}
             autoFocus
             style={{
-              padding: '12px 16px',
+              padding: '13px 16px',
               borderRadius: theme.components.input.radius,
               border: `1.5px solid ${focusedField === 'username' ? theme.components.input.borderFocus : theme.components.input.border}`,
               backgroundColor: theme.components.input.background,
@@ -452,7 +799,7 @@ function LoginForm({
             onKeyDown={handleKeyDown}
             disabled={loading}
             style={{
-              padding: '12px 16px',
+              padding: '13px 16px',
               borderRadius: theme.components.input.radius,
               border: `1.5px solid ${focusedField === 'password' ? theme.components.input.borderFocus : theme.components.input.border}`,
               backgroundColor: theme.components.input.background,
@@ -474,7 +821,7 @@ function LoginForm({
           <button
             onClick={handleSubmit}
             disabled={loading || !username.trim() || !password.trim()}
-            className="mt-2 w-full py-3.5 text-[15px] font-semibold transition-all disabled:cursor-not-allowed"
+            className="mt-2 w-full py-3.5 text-[15px] font-semibold transition-all duration-200 disabled:cursor-not-allowed"
             style={{
               borderRadius: theme.components.button.radius,
               background: loading || !username.trim() || !password.trim()
@@ -486,36 +833,24 @@ function LoginForm({
               boxShadow: loading || !username.trim() || !password.trim()
                 ? 'none'
                 : (theme.components.button.primary.shadow ?? 'none'),
-              letterSpacing: '0.03em',
+              letterSpacing: '0.05em',
             }}
             onMouseEnter={(e) => {
               if (!loading && username.trim() && password.trim()) {
-                e.currentTarget.style.backgroundColor = theme.components.button.primary.hoverBackground;
+                e.currentTarget.style.background = theme.components.button.primary.hoverBackground;
                 e.currentTarget.style.transform = 'translateY(-1px)';
-                e.currentTarget.style.boxShadow = '0 4px 12px rgba(0,0,0,0.1)';
               }
             }}
             onMouseLeave={(e) => {
-              e.currentTarget.style.backgroundColor = loading || !username.trim() || !password.trim()
+              e.currentTarget.style.background = loading || !username.trim() || !password.trim()
                 ? theme.tokens.border
                 : theme.components.button.primary.background;
               e.currentTarget.style.transform = 'none';
-              e.currentTarget.style.boxShadow = 'none';
-            }}
-            onMouseDown={(e) => {
-              if (!loading && username.trim() && password.trim()) {
-                e.currentTarget.style.transform = 'scale(0.98)';
-              }
-            }}
-            onMouseUp={(e) => {
-              if (!loading && username.trim() && password.trim()) {
-                e.currentTarget.style.transform = 'translateY(-1px)';
-              }
             }}
           >
-            {loading ? '...' : isSetup ? '创建并进入' : '进入'}
+            {loading ? '...' : isSetup ? '创建空间' : '进入'}
           </button>
-        </div>
+        </motion.div>
       </div>
     </div>
   );

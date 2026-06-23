@@ -1,11 +1,14 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, Suspense } from 'react';
+import React, { useState, useEffect, useCallback, useRef, Suspense } from 'react';
 import { useParams } from 'next/navigation';
-import { Sparkles } from 'lucide-react';
+import { motion } from 'framer-motion';
 import { useTheme } from '@/components/theme/ThemeProvider';
 import { ChatContainer } from '@/components/chat/ChatContainer';
 import type { Message } from '@/types';
+
+const POLL_INTERVAL_MS = 1200;
+const POLL_TIMEOUT_MS = 15000;
 
 export default function RoomPageWrapper() {
   return (
@@ -26,6 +29,68 @@ function RoomPage() {
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [ownerName, setOwnerName] = useState<string>('');
+  const [ownerId, setOwnerId] = useState<string>('');
+
+  // 访客匿名凭证 — 所有 GET 都带它
+  const visitorSessionIdRef = useRef<string | null>(null);
+
+  // polling 状态
+  const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const pollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // 启动 polling 时的消息数 — 检测到 messages 数量增加 → 停 polling
+  const pollBaselineRef = useRef<number>(0);
+
+  const stopPolling = useCallback(() => {
+    if (pollTimerRef.current) {
+      clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+    if (pollTimeoutRef.current) {
+      clearTimeout(pollTimeoutRef.current);
+      pollTimeoutRef.current = null;
+    }
+  }, []);
+
+  const startPolling = useCallback(() => {
+    if (!conversationId || !visitorSessionIdRef.current) return;
+    if (pollTimerRef.current) return; // 已在跑
+
+    pollBaselineRef.current = 0; // 启动时不比较"已存在"的消息数
+    setIsTyping(true);
+
+    pollTimerRef.current = setInterval(async () => {
+      try {
+        const res = await fetch(
+          `/api/conversation/${conversationId}?visitorSessionId=${visitorSessionIdRef.current}`
+        );
+        if (!res.ok) return;
+        const data = await res.json();
+        const newMsgs: Message[] = data.messages ?? [];
+
+        // 第一次 poll 用 baseline 0，纯粹是确认 AI/主人已开始回复
+        // 从第二次 poll 开始：检测是否有"非 user 角色"的新消息（avatar / owner_override）
+        if (pollBaselineRef.current > 0) {
+          const hasNewNonUser = newMsgs.length > pollBaselineRef.current &&
+            newMsgs.slice(pollBaselineRef.current).some(m => m.role !== 'user');
+          if (hasNewNonUser) {
+            setMessages(newMsgs);
+            setIsTyping(false);
+            stopPolling();
+            return;
+          }
+        }
+        pollBaselineRef.current = newMsgs.length;
+      } catch (e) {
+        console.error('Poll error:', e);
+      }
+    }, POLL_INTERVAL_MS);
+
+    // 最大等待时间
+    pollTimeoutRef.current = setTimeout(() => {
+      stopPolling();
+      setIsTyping(false);
+    }, POLL_TIMEOUT_MS);
+  }, [conversationId, stopPolling]);
 
   useEffect(() => {
     let aborted = false;
@@ -42,10 +107,12 @@ function RoomPage() {
         const userData = await userRes.json();
         if (aborted) return;
         setOwnerName(userData.username || params.username);
+        setOwnerId(userData.id);
         setOwnerThemeId(userData.themeId || 'morning-light');
 
         const sessionKey = `xiangqi_visitor_${userData.id}`;
         const visitorSessionId = localStorage.getItem(sessionKey);
+        visitorSessionIdRef.current = visitorSessionId;
 
         const convRes = await fetch('/api/conversation', {
           method: 'POST',
@@ -61,9 +128,12 @@ function RoomPage() {
         if (convData.conversation) {
           setConversationId(convData.conversation.id);
           if (convData.conversation.visitorSessionId) {
+            visitorSessionIdRef.current = convData.conversation.visitorSessionId;
             localStorage.setItem(sessionKey, convData.conversation.visitorSessionId);
           }
-          const msgRes = await fetch(`/api/conversation/${convData.conversation.id}`);
+          const msgRes = await fetch(
+            `/api/conversation/${convData.conversation.id}?visitorSessionId=${visitorSessionIdRef.current}`
+          );
           const msgData = await msgRes.json();
           if (!aborted) setMessages(msgData.messages ?? []);
         }
@@ -74,8 +144,8 @@ function RoomPage() {
       }
     }
     init();
-    return () => { aborted = true; };
-  }, [params.username]);
+    return () => { aborted = true; stopPolling(); };
+  }, [params.username, stopPolling]);
 
   useEffect(() => {
     if (usingOwnTheme) {
@@ -85,9 +155,10 @@ function RoomPage() {
     }
   }, [usingOwnTheme, ownerThemeId, setThemeById]);
 
-  const handleSendMessage = useCallback(async (content: string) => {
+  const handleSendMessage = useCallback((content: string) => {
     if (!conversationId) return;
 
+    // 立即 push 到本地（独立气泡）
     setMessages(prev => [...prev, {
       id: `temp_${Date.now()}`,
       conversationId,
@@ -95,74 +166,32 @@ function RoomPage() {
       content,
       createdAt: new Date(),
     }]);
-    setIsTyping(true);
 
-    try {
-      const res = await fetch(`/api/conversation/${conversationId}/message`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ content }),
-      });
+    // 立即 POST — 后端写 DB + 会话级 debounce 决定何时调 LLM
+    (async () => {
+      try {
+        const res = await fetch(`/api/conversation/${conversationId}/message`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ content }),
+        });
 
-      if (res.status === 200 && res.body) {
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-        let streamContent = '';
-        let done = false;
-
-        while (!done) {
-          const { done: readerDone, value } = await reader.read();
-          if (readerDone) break;
-
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split('\n');
-          buffer = lines.pop() || '';
-
-          for (const line of lines) {
-            if (!line.startsWith('data: ')) continue;
-            const data = line.slice(6).trim();
-            if (data === '[DONE]') { done = true; break; }
-            try {
-              const parsed = JSON.parse(data);
-              if (parsed.content) {
-                streamContent += parsed.content;
-                setMessages(prev => {
-                  const filtered = prev.filter(m => m.id !== `stream_${conversationId}`);
-                  return [
-                    ...filtered,
-                    {
-                      id: `stream_${conversationId}`,
-                      conversationId,
-                      role: 'avatar',
-                      content: streamContent,
-                      createdAt: new Date(),
-                    },
-                  ];
-                });
-              }
-            } catch {}
+        if (res.status === 200) {
+          const data = await res.json();
+          if (data.status === 'queued') {
+            // 后端已收，开始 polling 等 AI 回复
+            startPolling();
+          } else if (data.status === 'waiting_for_owner') {
+            // 主人接管中 — 也启动 polling 等主人回复
+            startPolling();
           }
         }
-
-        const reloadRes = await fetch(`/api/conversation/${conversationId}`);
-        const reloadData = await reloadRes.json();
-        setMessages(reloadData.messages ?? []);
-      } else if (res.status === 202) {
-        setMessages(prev => [...prev, {
-          id: `waiting_${Date.now()}`,
-          conversationId,
-          role: 'system',
-          content: '对方正在输入...',
-          createdAt: new Date(),
-        }]);
+      } catch (error) {
+        console.error('Send error:', error);
+        setIsTyping(false);
       }
-    } catch (error) {
-      console.error('Send error:', error);
-    } finally {
-      setIsTyping(false);
-    }
-  }, [conversationId]);
+    })();
+  }, [conversationId, startPolling]);
 
   if (loading) {
     return (
@@ -174,7 +203,30 @@ function RoomPage() {
           fontFamily: theme.fonts.body,
         }}
       >
-        进入中...
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          className="flex flex-col items-center gap-4"
+        >
+          <div className="relative flex items-center justify-center" style={{ width: '48px', height: '48px' }}>
+            <div
+              className="absolute inset-0 rounded-full"
+              style={{
+                backgroundColor: theme.tokens.primaryMuted,
+                animation: 'breathe 3s ease-in-out infinite',
+              }}
+            />
+            <span
+              className="relative text-lg"
+              style={{ color: theme.tokens.primary, opacity: 0.8 }}
+            >
+              ✦
+            </span>
+          </div>
+          <span className="text-[13px]" style={{ color: theme.tokens.textMuted, letterSpacing: '0.05em' }}>
+            正在进入...
+          </span>
+        </motion.div>
       </div>
     );
   }
@@ -182,15 +234,27 @@ function RoomPage() {
   if (notFound) {
     return (
       <div
-        className="flex h-screen flex-col items-center justify-center gap-3"
+        className="flex h-screen flex-col items-center justify-center gap-4"
         style={{
           backgroundColor: theme.tokens.background,
           color: theme.tokens.text,
           fontFamily: theme.fonts.body,
         }}
       >
-        <span className="text-lg">这个空间不存在</span>
-        <span className="text-sm" style={{ color: theme.tokens.textMuted }}>@{params.username}</span>
+        <div
+          className="flex items-center justify-center rounded-full"
+          style={{
+            width: '64px',
+            height: '64px',
+            backgroundColor: theme.tokens.primaryMuted,
+          }}
+        >
+          <span className="text-2xl" style={{ color: theme.tokens.primary, opacity: 0.6 }}>✦</span>
+        </div>
+        <div className="flex flex-col items-center gap-1.5">
+          <span className="text-[16px] font-medium">这个空间不存在</span>
+          <span className="text-[13px]" style={{ color: theme.tokens.textMuted }}>@{params.username}</span>
+        </div>
       </div>
     );
   }
@@ -204,25 +268,54 @@ function RoomPage() {
         fontFamily: theme.fonts.body,
       }}
     >
+      {/* 浮动顶栏 — 玻璃质感，沉浸式 */}
       <header
-        className="flex flex-shrink-0 items-center justify-between px-5"
+        className="flex flex-shrink-0 items-center justify-between px-6"
         style={{
-          height: '56px',
+          height: '52px',
           borderBottom: `1px solid ${theme.tokens.border}`,
-          backgroundColor: theme.tokens.surface,
+          backgroundColor: theme.tokens.surfaceOverlay,
+          backdropFilter: 'blur(20px) saturate(180%)',
+          WebkitBackdropFilter: 'blur(20px) saturate(180%)',
         }}
       >
-        <div className="flex items-center gap-2.5">
-          <Sparkles size={16} style={{ color: theme.tokens.primary }} />
-          <span className="text-[15px] font-semibold">{ownerName} 的相期</span>
-        </div>
-        <button
+        <motion.div
+          initial={{ opacity: 0, x: -8 }}
+          animate={{ opacity: 1, x: 0 }}
+          transition={{ duration: 0.5, ease: theme.motion.easing.entrance }}
+          className="flex items-center gap-2.5"
+        >
+          <span
+            className="text-[15px] font-semibold"
+            style={{
+              color: theme.tokens.text,
+              letterSpacing: '0.02em',
+              fontFamily: theme.fonts.heading,
+            }}
+          >
+            {ownerName}
+          </span>
+          <span
+            className="text-[12px]"
+            style={{
+              color: theme.tokens.textMuted,
+              letterSpacing: '0.06em',
+            }}
+          >
+            的相期
+          </span>
+        </motion.div>
+
+        <motion.button
+          initial={{ opacity: 0, x: 8 }}
+          animate={{ opacity: 1, x: 0 }}
+          transition={{ duration: 0.5, ease: theme.motion.easing.entrance }}
           onClick={() => setUsingOwnTheme(!usingOwnTheme)}
-          className="px-3 py-1.5 text-[13px] transition-colors"
+          className="flex items-center gap-1.5 px-3 py-1.5 text-[12px] transition-all duration-200"
           style={{
             backgroundColor: 'transparent',
             border: `1px solid ${theme.tokens.border}`,
-            borderRadius: 'var(--radius-md)',
+            borderRadius: '9999px',
             color: theme.tokens.textMuted,
             fontFamily: 'var(--font-body)',
           }}
@@ -235,18 +328,27 @@ function RoomPage() {
             e.currentTarget.style.color = theme.tokens.textMuted;
           }}
         >
-          {usingOwnTheme ? `他的风格 (${availableThemes[ownerThemeId]?.nameZh || '默认'})` : '我的风格'}
-        </button>
+          <span
+            className="h-1.5 w-1.5 rounded-full"
+            style={{
+              backgroundColor: usingOwnTheme ? theme.tokens.textMuted : theme.tokens.primary,
+            }}
+          />
+          {usingOwnTheme
+            ? `他的风格 · ${availableThemes[ownerThemeId]?.nameZh || '默认'}`
+            : '换回我的风格'}
+        </motion.button>
       </header>
 
+      {/* 全屏对话区 */}
       <div className="flex-1 overflow-hidden">
         <ChatContainer
           messages={messages}
           onSendMessage={handleSendMessage}
-          placeholder={`和 ${ownerName} 聊天...`}
-          disabled={isTyping}
-          isTyping={isTyping}
+          placeholder={`和 ${ownerName} 聊聊...`}
           emptyHint={`你好，我是 ${ownerName}。有什么想聊的吗？`}
+          isTyping={isTyping}
+          typingText={`${ownerName} 在想`}
         />
       </div>
     </div>
