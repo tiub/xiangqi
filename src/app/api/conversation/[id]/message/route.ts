@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getOwnerSession } from '@/lib/auth/session';
 import { db } from '@/lib/db';
 import { conversations, messages, users } from '@/lib/db/schema';
-import { eq } from 'drizzle-orm';
+import { eq, and } from 'drizzle-orm';
 import { streamChat } from '@/lib/ai/llm';
 import { buildSelfChatMessages, type SelfChatContext } from '@/lib/ai/prompts/self-chat';
 import { buildAvatarChatMessages, type AvatarChatContext } from '@/lib/ai/prompts/avatar-chat';
@@ -61,33 +61,48 @@ async function runAvatarReply(conversationId: string) {
     fullContent += chunk;
   }
 
-  // ===== 节奏协议 Phase 2: <msg> 拆分 =====
+  // ===== 节奏协议 Phase 2: <msg> 拆分 + Phase 3: 主人预览窗口 =====
   // 真人聊天会拆成几条独立气泡。LLM 用 <msg> 标签包装，后端按标签拆成多条入库。
-  // - 有 <msg> 标签：每段写一条独立 avatar 消息，每条之间随机 sleep 200-1500ms
-  // - 没有 <msg> 标签：整段作为一条（向后兼容 + LLM 没遵守协议时的容错）
+  // - 有 <msg> 标签：每段写一条独立 avatar 消息
+  //   - 状态 = pending (主人后台可见，访客暂时看不到)
+  //   - revealAt = now + 2-3s 随机决策窗口
+  //   - 窗口到期自动 pending → visible
+  //   - 期间主人可点取消某条 → status = cancelled
+  // - 没有 <msg> 标签：整段作为一条直接 visible（向后兼容 + LLM 没遵守协议时的容错）
   //
-  // 顺序稳定性：SQLite 整数时间戳是秒精度，同一次 LLM 调用的 N 条 <msg> 几乎同时
-  // 写入，createdAt 相同。读端用 ORDER BY createdAt, rowid 兜底（rowid 单调递增），
+  // 顺序稳定性：写入顺序就是 rowid 顺序，与 createdAt 一起 ORDER BY 兜底
   // 保证 N 条 <msg> 按 LLM 输出顺序稳定返回。
   const parsed = parseMsgTags(fullContent);
   if (parsed && parsed.length > 0) {
     for (let i = 0; i < parsed.length; i++) {
       // 后端随机 sleep 200-1500ms，模拟真人连发的时间间隔
-      // 访客端 polling 1.2s → 可能一次 poll 拿到 0-2 条，也可能一次拿全部
-      // 这恰好是真人感：真人发 3 条也是"刷一次看到几条"的节奏
       if (i > 0) {
         const pause = 200 + Math.random() * 1300; // 200-1500ms
         await new Promise(resolve => setTimeout(resolve, pause));
       }
+      // 主人决策窗口 2-3s（与"<msg> 之间间隔"独立）
+      const revealDelay = 2000 + Math.floor(Math.random() * 1000);
+      const revealAt = new Date(Date.now() + revealDelay);
+      const msgId = crypto.randomUUID();
       await db.insert(messages).values({
-        id: crypto.randomUUID(),
+        id: msgId,
         conversationId,
         role: 'avatar',
         content: parsed[i].text,
+        status: 'pending',
+        revealAt,
       });
+      // 起一个独立 timer：revealDelay 后自动 pending → visible
+      // 若期间被主人取消，timer 触发时检查 status 仍为 pending 才翻转
+      setTimeout(() => {
+        db.update(messages)
+          .set({ status: 'visible' })
+          .where(and(eq(messages.id, msgId), eq(messages.status, 'pending')))
+          .catch(err => console.error('Reveal timer error:', err));
+      }, revealDelay);
     }
   } else {
-    // 容错：LLM 没按协议输出（漏了标签），整段作为一条
+    // 容错：LLM 没按协议输出（漏了标签），整段作为一条直接 visible
     await db.insert(messages).values({
       id: crypto.randomUUID(),
       conversationId,

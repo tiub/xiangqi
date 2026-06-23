@@ -115,6 +115,10 @@ export interface Message {
   conversationId: string;
   role: 'user' | 'assistant' | 'system' | 'avatar' | 'owner_override';
   content: string;
+  // 主人预览窗口: pending (主人后台可见，访客暂不可见) / visible (访客可见) / cancelled (主人取消，访客不显)
+  status: 'visible' | 'pending' | 'cancelled';
+  // pending → visible 的预期时间（毫秒时间戳）。主人预览窗口用。
+  revealAt?: Date | null;
   metadata?: MessageMetadata;
   createdAt: Date;
 }

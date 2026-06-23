@@ -91,6 +91,7 @@ export function VisitorConversationDetail({
       conversationId,
       role: 'owner_override',
       content,
+      status: 'visible',
       createdAt: new Date(),
     }]);
 
@@ -119,6 +120,48 @@ export function VisitorConversationDetail({
       abortRef.current = null;
     }
   }, [conversationId, ensureOwnerInControl]);
+
+  // ===== 主人预览窗口交互 =====
+  const handleCancelMessage = useCallback(async (messageId: string) => {
+    try {
+      const res = await fetch(`/api/conversation/${conversationId}/cancel`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messageId }),
+      });
+      if (res.ok) {
+        // 重新拉一次以反映状态变化
+        const reloadRes = await fetch(`/api/conversation/${conversationId}`);
+        const reloadData = await reloadRes.json();
+        setMessages(reloadData.messages ?? []);
+      } else {
+        const err = await res.json();
+        console.warn('取消失败:', err.error);
+      }
+    } catch (e) {
+      console.error('Cancel error:', e);
+    }
+  }, [conversationId]);
+
+  const handleResendMessage = useCallback(async (sourceUserMessageId: string) => {
+    try {
+      const res = await fetch(`/api/conversation/${conversationId}/resend`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sourceUserMessageId }),
+      });
+      if (res.ok) {
+        const reloadRes = await fetch(`/api/conversation/${conversationId}`);
+        const reloadData = await reloadRes.json();
+        setMessages(reloadData.messages ?? []);
+      } else {
+        const err = await res.json();
+        console.warn('重发失败:', err.error);
+      }
+    } catch (e) {
+      console.error('Resend error:', e);
+    }
+  }, [conversationId]);
 
   // ===== 加载态 =====
   if (loading) {
@@ -270,6 +313,8 @@ export function VisitorConversationDetail({
           viewerRole="owner_override"
           isTyping={isTyping}
           typingText={isOwnerInControl ? `${visitorLabel} 在想` : 'AI 在想'}
+          onCancelMessage={handleCancelMessage}
+          onResendMessage={handleResendMessage}
         />
       </div>
     </div>

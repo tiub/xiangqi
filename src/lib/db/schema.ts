@@ -36,11 +36,18 @@ export const conversations = sqliteTable('conversations', {
 });
 
 // 消息表
+// status: 'visible' 立即对访客可见 (默认)
+//         'pending' 主人后台可预览、倒计时到期后转 visible
+//         'cancelled' 主人取消 — 访客看不到，主人可重发
+//         'cancelled_user' 用户消息被主人取消 (为未来预留，目前不会走这个状态)
+// revealAt: pending → visible 的预期时间 (毫秒 unix timestamp，null = 不限)
 export const messages = sqliteTable('messages', {
   id: text('id').primaryKey(),
   conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
   role: text('role').notNull(), // 'user' | 'assistant' | 'system' | 'avatar' | 'owner_override'
   content: text('content').notNull(),
+  status: text('status').notNull().default('visible'),
+  revealAt: integer('reveal_at', { mode: 'timestamp_ms' }),
   metadata: text('metadata', { mode: 'json' }),
   createdAt: integer('created_at', { mode: 'timestamp' }).notNull().default(sql`CURRENT_TIMESTAMP`),
 });

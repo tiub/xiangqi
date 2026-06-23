@@ -164,6 +164,7 @@ function RoomPage() {
       conversationId,
       role: 'user',
       content,
+      status: 'visible',
       createdAt: new Date(),
     }]);
 

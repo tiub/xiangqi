@@ -15,6 +15,8 @@ interface ChatContainerProps {
   viewerRole?: 'user' | 'owner_override';
   isTyping?: boolean;
   typingText?: string;
+  onCancelMessage?: (messageId: string) => void;
+  onResendMessage?: (messageId: string) => void;
 }
 
 export function ChatContainer({
@@ -26,6 +28,8 @@ export function ChatContainer({
   viewerRole,
   isTyping,
   typingText,
+  onCancelMessage,
+  onResendMessage,
 }: ChatContainerProps) {
   const { theme } = useTheme();
 
@@ -56,6 +60,8 @@ export function ChatContainer({
         viewerRole={viewerRole}
         isTyping={isTyping}
         typingText={typingText}
+        onCancelMessage={onCancelMessage}
+        onResendMessage={onResendMessage}
       />
       <ChatInput onSend={onSendMessage} placeholder={placeholder} />
     </div>

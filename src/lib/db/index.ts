@@ -42,15 +42,29 @@ async function ensureTables() {
       conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
       role TEXT NOT NULL,
       content TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'visible',
+      reveal_at INTEGER,
       metadata TEXT,
       created_at INTEGER NOT NULL DEFAULT (unixepoch())
     )`,
+  ];
+  // 兼容旧库：加 status / reveal_at 列（如不存在）
+  const migrations = [
+    `ALTER TABLE messages ADD COLUMN status TEXT NOT NULL DEFAULT 'visible'`,
+    `ALTER TABLE messages ADD COLUMN reveal_at INTEGER`,
   ];
   for (const sql of statements) {
     try {
       await client.execute(sql);
     } catch (e) {
       console.error('ensureTables error:', e);
+    }
+  }
+  for (const sql of migrations) {
+    try {
+      await client.execute(sql);
+    } catch (e) {
+      // 列已存在 — 静默忽略
     }
   }
 }

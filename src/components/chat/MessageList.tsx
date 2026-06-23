@@ -13,6 +13,9 @@ interface MessageListProps {
   viewerRole?: 'user' | 'owner_override';
   isTyping?: boolean;
   typingText?: string;
+  // 主人预览窗口交互
+  onCancelMessage?: (messageId: string) => void;
+  onResendMessage?: (messageId: string) => void;
 }
 
 export function MessageList({
@@ -21,6 +24,8 @@ export function MessageList({
   viewerRole,
   isTyping = false,
   typingText,
+  onCancelMessage,
+  onResendMessage,
 }: MessageListProps) {
   const { theme } = useTheme();
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -103,6 +108,10 @@ export function MessageList({
               role={msg.role as MessageBubbleProps['role']}
               content={msg.content}
               isDraft={msg.isDraft}
+              status={(msg as any).status as MessageBubbleProps['status']}
+              revealAt={(msg as any).revealAt ? new Date((msg as any).revealAt) : null}
+              onCancel={onCancelMessage ? () => onCancelMessage(msg.id) : undefined}
+              onResend={onResendMessage ? () => onResendMessage(msg.id) : undefined}
               timestamp={new Date(msg.createdAt)}
               viewerRole={viewerRole}
             />

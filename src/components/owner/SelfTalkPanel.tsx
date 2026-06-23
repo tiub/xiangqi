@@ -74,6 +74,7 @@ export function SelfTalkPanel({ onError }: SelfTalkPanelProps) {
       conversationId,
       role: 'user',
       content,
+      status: 'visible',
       createdAt: new Date(),
     }]);
 
