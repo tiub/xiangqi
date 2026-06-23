@@ -8,7 +8,6 @@ import { ChatContainer } from '@/components/chat/ChatContainer';
 import type { Message } from '@/types';
 
 const POLL_INTERVAL_MS = 1200;
-const POLL_TIMEOUT_MS = 15000;
 
 export default function RoomPageWrapper() {
   return (
@@ -34,20 +33,14 @@ function RoomPage() {
   // 访客匿名凭证 — 所有 GET 都带它
   const visitorSessionIdRef = useRef<string | null>(null);
 
-  // polling 状态
+  // polling 一直跑，组件 unmount 时停
+  // 没有"AI 说完了"的判断——前端不该猜这个，AI 说不说完由 AI 决定
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const pollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // 启动 polling 时的消息数 — 检测到 messages 数量增加 → 停 polling
-  const pollBaselineRef = useRef<number>(0);
 
   const stopPolling = useCallback(() => {
     if (pollTimerRef.current) {
       clearInterval(pollTimerRef.current);
       pollTimerRef.current = null;
-    }
-    if (pollTimeoutRef.current) {
-      clearTimeout(pollTimeoutRef.current);
-      pollTimeoutRef.current = null;
     }
   }, []);
 
@@ -55,7 +48,6 @@ function RoomPage() {
     if (!conversationId || !visitorSessionIdRef.current) return;
     if (pollTimerRef.current) return; // 已在跑
 
-    pollBaselineRef.current = 0; // 启动时不比较"已存在"的消息数
     setIsTyping(true);
 
     pollTimerRef.current = setInterval(async () => {
@@ -67,30 +59,18 @@ function RoomPage() {
         const data = await res.json();
         const newMsgs: Message[] = data.messages ?? [];
 
-        // 第一次 poll 用 baseline 0，纯粹是确认 AI/主人已开始回复
-        // 从第二次 poll 开始：检测是否有"非 user 角色"的新消息（avatar / owner_override）
-        if (pollBaselineRef.current > 0) {
-          const hasNewNonUser = newMsgs.length > pollBaselineRef.current &&
-            newMsgs.slice(pollBaselineRef.current).some(m => m.role !== 'user');
-          if (hasNewNonUser) {
-            setMessages(newMsgs);
-            setIsTyping(false);
-            stopPolling();
-            return;
-          }
+        // 每次拿最新数据直接 setMessages
+        setMessages(newMsgs);
+
+        // 一旦有非 user 消息，"在想"提示就消失
+        if (newMsgs.some(m => m.role !== 'user')) {
+          setIsTyping(false);
         }
-        pollBaselineRef.current = newMsgs.length;
       } catch (e) {
         console.error('Poll error:', e);
       }
     }, POLL_INTERVAL_MS);
-
-    // 最大等待时间
-    pollTimeoutRef.current = setTimeout(() => {
-      stopPolling();
-      setIsTyping(false);
-    }, POLL_TIMEOUT_MS);
-  }, [conversationId, stopPolling]);
+  }, [conversationId]);
 
   useEffect(() => {
     let aborted = false;
