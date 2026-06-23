@@ -76,11 +76,13 @@ export function SelfTalkPanel({ onError }: SelfTalkPanelProps) {
       content,
       createdAt: new Date(),
     }]);
-    setIsTyping(true);
 
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
+
+    // 立即显示"在想"提示 — 不等后端响应
+    setIsTyping(true);
 
     try {
       const res = await fetch(`/api/conversation/${conversationId}/message`, {
@@ -94,43 +96,34 @@ export function SelfTalkPanel({ onError }: SelfTalkPanelProps) {
         return;
       }
 
+      // 消费流式响应：累积到本地但不渲染，等 [DONE] 一次性 reload
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
       let streamContent = '';
+      let done = false;
 
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
+      while (!done) {
+        const { done: readerDone, value } = await reader.read();
+        if (readerDone) break;
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split('\n');
         buffer = lines.pop() || '';
         for (const line of lines) {
           if (!line.startsWith('data: ')) continue;
           const data = line.slice(6).trim();
-          if (data === '[DONE]') continue;
+          if (data === '[DONE]') { done = true; break; }
           try {
             const parsed = JSON.parse(data);
             if (parsed.content) {
               streamContent += parsed.content;
-              setMessages(prev => {
-                const filtered = prev.filter(m => m.id !== `stream_${conversationId}`);
-                return [
-                  ...filtered,
-                  {
-                    id: `stream_${conversationId}`,
-                    conversationId,
-                    role: 'assistant',
-                    content: streamContent,
-                    createdAt: new Date(),
-                  },
-                ];
-              });
+              // 故意不调用 setMessages — 流式内容不逐步渲染
             }
           } catch {}
         }
       }
 
+      // 流结束，从数据库一次性 reload，让完整消息以一条气泡形式出现
       const reloadRes = await fetch(`/api/conversation/${conversationId}`);
       const reloadData = await reloadRes.json();
       setMessages(reloadData.messages ?? []);
@@ -145,12 +138,13 @@ export function SelfTalkPanel({ onError }: SelfTalkPanelProps) {
   if (loading) {
     return (
       <div className="flex h-full w-full flex-col overflow-hidden">
-        {/* Header skeleton */}
         <div
-          className="flex flex-shrink-0 items-center justify-between px-6 py-3"
+          className="flex flex-shrink-0 items-center justify-between px-6 py-3.5"
           style={{
             borderBottom: `1px solid ${theme.tokens.border}`,
-            backgroundColor: theme.tokens.surface,
+            backgroundColor: theme.tokens.surfaceOverlay,
+            backdropFilter: 'blur(20px)',
+            WebkitBackdropFilter: 'blur(20px)',
           }}
         >
           <div className="flex items-center gap-2">
@@ -159,7 +153,6 @@ export function SelfTalkPanel({ onError }: SelfTalkPanelProps) {
           </div>
           <div className="skeleton h-3 w-32" />
         </div>
-        {/* Message skeletons */}
         <div className="flex-1 p-6">
           <div className="mb-4 flex justify-start">
             <div className="skeleton h-10 w-48 rounded-2xl" />
@@ -178,20 +171,42 @@ export function SelfTalkPanel({ onError }: SelfTalkPanelProps) {
   return (
     <div className="flex h-full w-full flex-col overflow-hidden">
       <div
-        className="flex flex-shrink-0 items-center justify-between px-8 py-4"
+        className="flex flex-shrink-0 items-center justify-between px-6 py-3.5"
         style={{
           borderBottom: `1px solid ${theme.tokens.border}`,
-          backgroundColor: theme.tokens.surface,
+          backgroundColor: theme.tokens.surfaceOverlay,
+          backdropFilter: 'blur(20px) saturate(180%)',
+          WebkitBackdropFilter: 'blur(20px) saturate(180%)',
         }}
       >
-        <div className="flex items-center gap-3">
-          <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: theme.tokens.primary }} />
-          <span className="text-[15px] font-semibold" style={{ color: theme.tokens.text, letterSpacing: '0.01em' }}>
+        <div className="flex items-center gap-2.5">
+          <span
+            className="h-1.5 w-1.5 rounded-full"
+            style={{
+              backgroundColor: theme.tokens.primary,
+              animation: 'breathe 3s ease-in-out infinite',
+            }}
+          />
+          <span
+            className="text-[14px] font-semibold"
+            style={{
+              color: theme.tokens.text,
+              letterSpacing: '0.02em',
+              fontFamily: theme.fonts.heading,
+            }}
+          >
             自我对话
           </span>
         </div>
-        <span className="text-[12px]" style={{ color: theme.tokens.textMuted, letterSpacing: '0.04em', opacity: 0.7 }}>
-          同一个 AI 一直在了解你
+        <span
+          className="text-[11px]"
+          style={{
+            color: theme.tokens.textMuted,
+            letterSpacing: '0.06em',
+            opacity: 0.7,
+          }}
+        >
+          AI 在持续了解你
         </span>
       </div>
 
@@ -200,9 +215,9 @@ export function SelfTalkPanel({ onError }: SelfTalkPanelProps) {
           messages={messages}
           onSendMessage={handleSend}
           placeholder="和 AI 聊聊，它会从中理解你..."
-          disabled={isTyping}
-          isTyping={isTyping}
           emptyHint="开始聊聊吧 — 这是你和 AI 之间持续的对话"
+          isTyping={isTyping}
+          typingText="AI 在想"
         />
       </div>
     </div>

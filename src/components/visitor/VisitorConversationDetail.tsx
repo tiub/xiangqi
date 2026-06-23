@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { ArrowLeft } from 'lucide-react';
+import { motion } from 'framer-motion';
 import { useTheme } from '@/components/theme/ThemeProvider';
 import { ChatContainer } from '@/components/chat/ChatContainer';
 import type { Message } from '@/types';
@@ -34,7 +35,12 @@ export function VisitorConversationDetail({
       try {
         const res = await fetch(`/api/conversation/${conversationId}`);
         const data = await res.json();
-        if (!aborted) setMessages(data.messages ?? []);
+        if (aborted) return;
+        setMessages(data.messages ?? []);
+        // 关键：从 API 读出该对话自己的 isOwnerInControl，不能用 prop 的"最新一条"
+        if (data.conversation && typeof data.conversation.isOwnerInControl === 'boolean') {
+          setIsOwnerInControl(data.conversation.isOwnerInControl);
+        }
       } finally {
         if (!aborted) setLoading(false);
       }
@@ -87,12 +93,12 @@ export function VisitorConversationDetail({
       content,
       createdAt: new Date(),
     }]);
-    setIsTyping(true);
 
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
 
+    // 主人接管中发言 — 不显示"在想"提示（真人被接管后不会立即让对方看到在打字）
     try {
       const res = await fetch(`/api/conversation/${conversationId}/message`, {
         method: 'POST',
@@ -101,48 +107,8 @@ export function VisitorConversationDetail({
         signal: controller.signal,
       });
 
-      if (res.status === 202) {
-        const reloadRes = await fetch(`/api/conversation/${conversationId}`);
-        const reloadData = await reloadRes.json();
-        setMessages(reloadData.messages ?? []);
-      } else if (res.ok && res.body) {
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-        let streamContent = '';
-
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split('\n');
-          buffer = lines.pop() || '';
-          for (const line of lines) {
-            if (!line.startsWith('data: ')) continue;
-            const data = line.slice(6).trim();
-            if (data === '[DONE]') continue;
-            try {
-              const parsed = JSON.parse(data);
-              if (parsed.content) {
-                streamContent += parsed.content;
-                setMessages(prev => {
-                  const filtered = prev.filter(m => m.id !== `stream_${conversationId}`);
-                  return [
-                    ...filtered,
-                    {
-                      id: `stream_${conversationId}`,
-                      conversationId,
-                      role: 'avatar',
-                      content: streamContent,
-                      createdAt: new Date(),
-                    },
-                  ];
-                });
-              }
-            } catch {}
-          }
-        }
-
+      // 后端一律 200（avatar_chat 走 200 + 写 DB，主人接管不调 LLM）
+      if (res.ok) {
         const reloadRes = await fetch(`/api/conversation/${conversationId}`);
         const reloadData = await reloadRes.json();
         setMessages(reloadData.messages ?? []);
@@ -150,94 +116,160 @@ export function VisitorConversationDetail({
     } catch (e) {
       if ((e as Error).name !== 'AbortError') console.error(e);
     } finally {
-      setIsTyping(false);
       abortRef.current = null;
     }
   }, [conversationId, ensureOwnerInControl]);
 
+  // ===== 加载态 =====
   if (loading) {
     return (
       <div className="flex h-full flex-1 flex-col overflow-hidden">
-        {/* Header skeleton */}
         <div
-          className="flex flex-shrink-0 items-center gap-3 px-5 py-2.5"
+          className="flex flex-shrink-0 items-center gap-3 px-6 py-3"
           style={{
             borderBottom: `1px solid ${theme.tokens.border}`,
-            backgroundColor: theme.tokens.surface,
+            backgroundColor: theme.tokens.surfaceOverlay,
+            backdropFilter: 'blur(20px) saturate(180%)',
+            WebkitBackdropFilter: 'blur(20px) saturate(180%)',
           }}
         >
-          <div className="skeleton h-7 w-14 rounded-md" />
-          <div className="skeleton h-4 w-24" />
-          <div className="ml-auto skeleton h-7 w-28 rounded-md" />
+          <div className="skeleton h-7 w-16" style={{ borderRadius: 'var(--radius-md)' }} />
+          <div className="skeleton h-4 w-28" />
+          <div className="ml-auto skeleton h-7 w-24" style={{ borderRadius: 'var(--radius-md)' }} />
         </div>
-        {/* Message skeletons */}
         <div className="flex-1 p-6">
           <div className="mb-4 flex justify-start">
-            <div className="skeleton h-10 w-40 rounded-2xl" />
+            <div className="skeleton h-10 w-40" style={{ borderRadius: 'var(--radius-md)' }} />
           </div>
           <div className="mb-4 flex justify-end">
-            <div className="skeleton h-14 w-56 rounded-2xl" />
+            <div className="skeleton h-14 w-56" style={{ borderRadius: 'var(--radius-md)' }} />
           </div>
           <div className="mb-4 flex justify-start">
-            <div className="skeleton h-8 w-32 rounded-2xl" />
+            <div className="skeleton h-8 w-32" style={{ borderRadius: 'var(--radius-md)' }} />
           </div>
         </div>
       </div>
     );
   }
 
+  // ===== 主视图 =====
   return (
     <div className="flex h-full flex-1 flex-col overflow-hidden">
-      <div
-        className="flex flex-shrink-0 items-center gap-3 px-5 py-2.5"
+      {/* 玻璃顶栏 — 沉浸式 */}
+      <motion.div
+        initial={{ opacity: 0, y: -6 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.3, ease: theme.motion.easing.entrance }}
+        className="flex flex-shrink-0 items-center gap-3 px-6 py-3"
         style={{
           borderBottom: `1px solid ${theme.tokens.border}`,
-          backgroundColor: theme.tokens.surface,
+          backgroundColor: theme.tokens.surfaceOverlay,
+          backdropFilter: 'blur(20px) saturate(180%)',
+          WebkitBackdropFilter: 'blur(20px) saturate(180%)',
         }}
       >
+        {/* 返回 — 更轻 */}
         <button
           onClick={onBack}
-          className="flex items-center gap-1 px-2.5 py-1.5 text-[12px] transition-colors"
+          className="flex items-center gap-1.5 px-2.5 py-1.5 text-[12px] transition-colors"
           style={{
             backgroundColor: 'transparent',
             border: `1px solid ${theme.tokens.border}`,
             borderRadius: 'var(--radius-md)',
             color: theme.tokens.textMuted,
-            fontFamily: 'var(--font-body)',
+            fontFamily: theme.fonts.body,
           }}
-          onMouseEnter={(e) => { e.currentTarget.style.borderColor = theme.tokens.primary; e.currentTarget.style.color = theme.tokens.text; }}
-          onMouseLeave={(e) => { e.currentTarget.style.borderColor = theme.tokens.border; e.currentTarget.style.color = theme.tokens.textMuted; }}
+          onMouseEnter={(e) => {
+            e.currentTarget.style.borderColor = theme.tokens.primary;
+            e.currentTarget.style.color = theme.tokens.text;
+          }}
+          onMouseLeave={(e) => {
+            e.currentTarget.style.borderColor = theme.tokens.border;
+            e.currentTarget.style.color = theme.tokens.textMuted;
+          }}
         >
           <ArrowLeft size={12} />
-          返回
+          来信
         </button>
-        <span className="flex-1 text-[14px] font-medium" style={{ color: theme.tokens.text }}>
-          {visitorLabel}
-        </span>
+
+        {/* 寄件人 — 带呼吸点 */}
+        <div className="flex flex-1 items-center gap-2.5 min-w-0">
+          <span
+            className="animate-breathe"
+            style={{
+              width: '6px',
+              height: '6px',
+              borderRadius: '50%',
+              backgroundColor: isOwnerInControl
+                ? theme.tokens.primary
+                : theme.tokens.textMuted,
+              flexShrink: 0,
+            }}
+          />
+          <span
+            className="text-[14px] font-medium truncate"
+            style={{
+              color: theme.tokens.text,
+              fontFamily: theme.fonts.heading,
+              letterSpacing: '0.02em',
+            }}
+          >
+            {visitorLabel}
+          </span>
+          <span
+            className="text-[11px] flex-shrink-0"
+            style={{
+              color: theme.tokens.textMuted,
+              opacity: 0.6,
+            }}
+          >
+            {isOwnerInControl ? '· 你在回信' : '· AI 在回信'}
+          </span>
+        </div>
+
+        {/* 切换按钮 — 更优雅 */}
         <button
           onClick={handleToggleControl}
-          className="px-3.5 py-1.5 text-[12px] font-medium transition-colors"
+          className="px-3.5 py-1.5 text-[12px] font-medium transition-all duration-200"
           style={{
-            backgroundColor: isOwnerInControl ? theme.tokens.primary : 'transparent',
-            color: isOwnerInControl ? theme.tokens.textInverse : theme.tokens.primary,
-            border: `1px solid ${theme.tokens.primary}`,
+            backgroundColor: isOwnerInControl
+              ? theme.tokens.primary
+              : 'transparent',
+            color: isOwnerInControl
+              ? theme.tokens.textInverse
+              : theme.tokens.primary,
+            border: `1px solid ${isOwnerInControl ? theme.tokens.primary : theme.tokens.border}`,
             borderRadius: 'var(--radius-md)',
-            fontFamily: 'var(--font-body)',
+            fontFamily: theme.fonts.body,
+            letterSpacing: '0.02em',
+          }}
+          onMouseEnter={(e) => {
+            if (!isOwnerInControl) {
+              e.currentTarget.style.borderColor = theme.tokens.primary;
+              e.currentTarget.style.backgroundColor = theme.tokens.primaryMuted;
+            }
+          }}
+          onMouseLeave={(e) => {
+            if (!isOwnerInControl) {
+              e.currentTarget.style.borderColor = theme.tokens.border;
+              e.currentTarget.style.backgroundColor = 'transparent';
+            }
           }}
         >
-          {isOwnerInControl ? '我在回 (点击交还)' : '让AI回'}
+          {isOwnerInControl ? '交还 AI' : '我来回'}
         </button>
-      </div>
+      </motion.div>
 
+      {/* 对话区 */}
       <div className="flex-1 overflow-hidden">
         <ChatContainer
           messages={messages}
           onSendMessage={handleSend}
-          placeholder={isOwnerInControl ? '由你回复访客...' : 'AI正在回，你也可介入'}
-          disabled={isTyping}
-          isTyping={isTyping}
-          emptyHint="访客还没有说话"
+          placeholder={isOwnerInControl ? '由你回信…' : '旁观中，可随时介入…'}
+          emptyHint="TA 还没有说话"
           viewerRole="owner_override"
+          isTyping={isTyping}
+          typingText={isOwnerInControl ? `${visitorLabel} 在想` : 'AI 在想'}
         />
       </div>
     </div>

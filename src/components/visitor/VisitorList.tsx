@@ -1,6 +1,8 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React from 'react';
+import { motion } from 'framer-motion';
+import { Mail } from 'lucide-react';
 import { useTheme } from '@/components/theme/ThemeProvider';
 
 export interface VisitorItem {
@@ -15,170 +17,250 @@ export interface VisitorItem {
 }
 
 interface VisitorListProps {
+  visitors: VisitorItem[];
+  loading: boolean;
+  error: string | null;
   onSelect: (visitor: VisitorItem) => void;
-  refreshKey: number;
+  activeVisitorId?: string | null;
 }
 
-export function VisitorList({ onSelect, refreshKey }: VisitorListProps) {
+export function VisitorList({ visitors, loading, error, onSelect, activeVisitorId }: VisitorListProps) {
   const { theme } = useTheme();
-  const [visitors, setVisitors] = useState<VisitorItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let mounted = true;
-    async function load() {
-      setLoading(true);
-      setError(null);
-      try {
-        const res = await fetch('/api/visitor');
-        if (!res.ok) throw new Error('加载失败');
-        const data = await res.json();
-        if (mounted) setVisitors(data.visitors ?? []);
-      } catch (err) {
-        if (mounted) setError((err as Error).message);
-      } finally {
-        if (mounted) setLoading(false);
-      }
-    }
-    load();
-    return () => { mounted = false; };
-  }, [refreshKey]);
-
+  // ===== 加载态 — 信纸骨架 =====
   if (loading) {
     return (
-      <div style={{ padding: '16px' }}>
+      <div style={{ padding: '12px 12px' }}>
         {[1, 2, 3].map(i => (
-          <div key={i} style={{ display: 'flex', gap: '12px', marginBottom: '16px', alignItems: 'flex-start' }}>
-            <div className="skeleton" style={{ width: '36px', height: '36px', borderRadius: '50%', flexShrink: 0 }} />
-            <div style={{ flex: 1 }}>
-              <div className="skeleton" style={{ height: '14px', width: '60%', marginBottom: '6px' }} />
-              <div className="skeleton" style={{ height: '12px', width: '90%', marginBottom: '4px' }} />
-              <div className="skeleton" style={{ height: '10px', width: '40%' }} />
-            </div>
-          </div>
+          <div
+            key={i}
+            className="skeleton"
+            style={{
+              height: '92px',
+              marginBottom: '8px',
+              borderRadius: 'var(--radius-md)',
+            }}
+          />
         ))}
       </div>
     );
   }
+
   if (error) {
-    return <div style={{ padding: '20px', color: theme.tokens.textMuted, fontSize: '13px' }}>{error}</div>;
+    return (
+      <div
+        style={{
+          padding: '32px 20px',
+          textAlign: 'center',
+          color: theme.tokens.textMuted,
+          fontSize: '13px',
+          lineHeight: 1.7,
+          fontFamily: theme.fonts.body,
+        }}
+      >
+        {error}
+      </div>
+    );
   }
+
+  // ===== 空态 — 还没有来信 =====
   if (visitors.length === 0) {
     return (
-      <div style={{
-        padding: '32px 20px',
-        textAlign: 'center',
-        color: theme.tokens.textMuted,
-        fontSize: '13px',
-        lineHeight: 1.6,
-      }}>
+      <div
+        style={{
+          padding: '48px 24px',
+          textAlign: 'center',
+          color: theme.tokens.textMuted,
+          fontFamily: theme.fonts.body,
+        }}
+      >
         <div
+          className="animate-breathe"
           style={{
-            width: '48px',
-            height: '48px',
+            width: '56px',
+            height: '56px',
             borderRadius: '50%',
             backgroundColor: theme.tokens.primaryMuted,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            margin: '0 auto 12px',
-            fontSize: '20px',
+            margin: '0 auto 18px',
           }}
         >
-          ✦
+          <Mail size={20} style={{ color: theme.tokens.primary, opacity: 0.7 }} />
         </div>
-        <div>还没有访客</div>
-        <div style={{ fontSize: '12px', marginTop: '4px', opacity: 0.7 }}>
-          把你的相期链接（/r/你的用户名）分享出去试试
+        <div style={{ fontSize: '13px', letterSpacing: '0.05em', color: theme.tokens.text }}>
+          还没有来信
+        </div>
+        <div style={{ fontSize: '11.5px', marginTop: '8px', opacity: 0.7, lineHeight: 1.7 }}>
+          把你的相期链接分享出去<br />
+          <span style={{ fontFamily: theme.fonts.mono, opacity: 0.6 }}>/r/你的用户名</span>
         </div>
       </div>
     );
   }
 
+  // ===== 来信列表 — 每条像一封短信 =====
   return (
-    <div style={{ display: 'flex', flexDirection: 'column' }}>
-      {visitors.map(v => {
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '6px',
+        padding: '10px 10px',
+      }}
+    >
+      {visitors.map((v, index) => {
         const lastText = v.lastMessage?.content
-          ? v.lastMessage.content.slice(0, 60) + (v.lastMessage.content.length > 60 ? '…' : '')
-          : '（暂无消息）';
+          ? v.lastMessage.content.slice(0, 48) + (v.lastMessage.content.length > 48 ? '…' : '')
+          : '（暂无言）';
         const lastAt = v.lastMessageAt ? new Date(v.lastMessageAt) : null;
         const atText = lastAt
           ? lastAt.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
           : '';
-        const avatarColor = `hsl(${(v.label.charCodeAt(0) * 37) % 360}, 45%, 65%)`;
+        const isActive = activeVisitorId === v.id;
 
         return (
-          <button
+          <motion.button
             key={v.id}
             onClick={() => onSelect(v)}
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{
+              duration: 0.3,
+              delay: Math.min(index * 0.04, 0.2),
+              ease: theme.motion.easing.entrance,
+            }}
             style={{
               padding: '14px 16px',
-              borderBottom: `1px solid ${theme.tokens.borderSubtle}`,
-              backgroundColor: 'transparent',
+              backgroundColor: isActive ? theme.tokens.backgroundSecondary : 'transparent',
               textAlign: 'left',
               cursor: 'pointer',
               fontFamily: 'inherit',
-              display: 'flex',
-              gap: '12px',
-              alignItems: 'flex-start',
-              transition: 'background-color 0.15s ease, transform 0.15s ease',
+              border: 'none',
+              borderRadius: 'var(--radius-md)',
+              position: 'relative',
+              transition: 'background-color 0.2s ease',
             }}
             onMouseEnter={e => {
-              e.currentTarget.style.backgroundColor = theme.tokens.backgroundSecondary;
-              e.currentTarget.style.transform = 'scale(1.01)';
+              if (!isActive) e.currentTarget.style.backgroundColor = theme.tokens.backgroundSecondary;
             }}
             onMouseLeave={e => {
-              e.currentTarget.style.backgroundColor = 'transparent';
-              e.currentTarget.style.transform = 'scale(1)';
+              if (!isActive) e.currentTarget.style.backgroundColor = 'transparent';
             }}
           >
-            {/* 首字母头像 */}
+            {/* 左侧细线 — 信封的隐喻 */}
             <div
               style={{
-                width: '36px',
-                height: '36px',
-                borderRadius: '50%',
-                backgroundColor: avatarColor,
-                color: '#fff',
+                position: 'absolute',
+                left: '0px',
+                top: '14px',
+                bottom: '14px',
+                width: '2px',
+                borderRadius: '1px',
+                backgroundColor: v.isOwnerInControl
+                  ? theme.tokens.primary
+                  : isActive
+                    ? theme.tokens.primary
+                    : 'transparent',
+                opacity: v.isOwnerInControl || isActive ? 0.7 : 0,
+                transition: 'opacity 0.2s ease',
+              }}
+            />
+
+            {/* 寄件人 + 时间 */}
+            <div
+              style={{
                 display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                fontSize: '14px',
-                fontWeight: 600,
-                flexShrink: 0,
-                letterSpacing: '0.02em',
+                alignItems: 'baseline',
+                justifyContent: 'space-between',
+                gap: '8px',
+                marginBottom: '6px',
               }}
             >
-              {v.label.charAt(0)}
-            </div>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <span style={{ fontSize: '14px', fontWeight: 500, color: theme.tokens.text }}>
-                  {v.label}
-                </span>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  {v.isOwnerInControl && (
-                    <span style={{
-                      fontSize: '10px',
-                      padding: '2px 8px',
-                      backgroundColor: theme.tokens.primaryMuted,
-                      color: theme.tokens.primary,
-                      borderRadius: '4px',
-                      letterSpacing: '0.03em',
-                    }}>
-                      你在
-                    </span>
-                  )}
-                  <span style={{ fontSize: '11px', color: theme.tokens.textMuted }}>{atText}</span>
-                </div>
-              </div>
-              <span style={{ fontSize: '12px', color: theme.tokens.textMuted, lineHeight: 1.5, display: 'block', marginTop: '2px' }}>{lastText}</span>
-              <span style={{ fontSize: '11px', color: theme.tokens.textMuted, opacity: 0.6 }}>
-                共 {v.conversationCount} 次对话
+              <span
+                style={{
+                  fontSize: '13.5px',
+                  fontWeight: 500,
+                  color: isActive ? theme.tokens.primary : theme.tokens.text,
+                  fontFamily: theme.fonts.heading,
+                  letterSpacing: '0.02em',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                  transition: 'color 0.15s ease',
+                }}
+              >
+                {v.label}
+              </span>
+              <span
+                style={{
+                  fontSize: '10.5px',
+                  color: theme.tokens.textMuted,
+                  opacity: 0.7,
+                  fontFamily: theme.fonts.mono,
+                  flexShrink: 0,
+                }}
+              >
+                {atText}
               </span>
             </div>
-          </button>
+
+            {/* 来信预览 — 引文感 */}
+            <div
+              style={{
+                fontSize: '12.5px',
+                color: theme.tokens.textMuted,
+                lineHeight: 1.65,
+                marginBottom: '6px',
+                display: '-webkit-box',
+                WebkitLineClamp: 2,
+                WebkitBoxOrient: 'vertical',
+                overflow: 'hidden',
+                fontFamily: theme.fonts.body,
+              }}
+            >
+              {lastText}
+            </div>
+
+            {/* 底部元信息 */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                fontSize: '10.5px',
+                color: theme.tokens.textMuted,
+                opacity: 0.65,
+              }}
+            >
+              <span>{v.conversationCount} 次对话</span>
+              {v.isOwnerInControl && (
+                <>
+                  <span style={{ opacity: 0.4 }}>·</span>
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      color: theme.tokens.primary,
+                      opacity: 0.85,
+                    }}
+                  >
+                    <span
+                      style={{
+                        width: '4px',
+                        height: '4px',
+                        borderRadius: '50%',
+                        backgroundColor: theme.tokens.primary,
+                      }}
+                    />
+                    你在回
+                  </span>
+                </>
+              )}
+            </div>
+          </motion.button>
         );
       })}
     </div>
