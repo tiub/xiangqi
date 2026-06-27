@@ -2,7 +2,6 @@
 
 import React, { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { X, RotateCcw } from 'lucide-react';
 import { useTheme } from '@/components/theme/ThemeProvider';
 
 export interface MessageBubbleProps {
@@ -12,9 +11,10 @@ export interface MessageBubbleProps {
   status?: 'visible' | 'pending' | 'cancelled';
   revealAt?: Date | null;
   onCancel?: () => void;
-  onResend?: () => void;
   timestamp?: Date;
   viewerRole?: 'user' | 'owner_override';
+  // 右键菜单 — 由 MessageList 统一管理弹层
+  onContextMenu?: (e: React.MouseEvent) => void;
 }
 
 export function MessageBubble({
@@ -24,9 +24,9 @@ export function MessageBubble({
   status = 'visible',
   revealAt,
   onCancel,
-  onResend,
   timestamp,
   viewerRole = 'user',
+  onContextMenu,
 }: MessageBubbleProps) {
   const { theme } = useTheme();
   const mt = theme.components.message;
@@ -37,6 +37,8 @@ export function MessageBubble({
       ? Math.max(0, Math.ceil((revealAt.getTime() - Date.now()) / 1000))
       : null
   );
+  // pending 气泡整体可点击取消 — hover 微抬不透明度作为可点提示
+  const [isHovered, setIsHovered] = useState(false);
   useEffect(() => {
     if (status !== 'pending' || !revealAt) {
       setSecondsLeft(null);
@@ -97,80 +99,74 @@ export function MessageBubble({
       className="flex w-full flex-col"
       style={{ alignItems: isMe ? 'flex-end' : 'flex-start', marginBottom: '16px' }}
     >
+      {/* 包装层：承载气泡 + 浮动倒计时徽章。
+          徽章作为气泡的兄弟节点，独立于气泡的 opacity，不会被压暗。 */}
       <div
-        className="relative text-[15px]"
-        style={{
-          maxWidth: mt.maxWidth,
-          padding: '11px 16px',
-          borderRadius: mt.radius,
-          backgroundColor: isPending
-            ? theme.tokens.surface
-            : isCancelled
-            ? 'transparent'
-            : variant.background,
-          color: isCancelled
-            ? theme.tokens.textMuted
-            : variant.text,
-          border: isCancelled
-            ? `1px dashed ${theme.tokens.border}`
-            : (variant.border ?? 'none'),
-          boxShadow: isDraft ? 'none' : (variant.shadow ?? 'none'),
-          opacity: isDraft || isPending ? 0.65 : isCancelled ? 0.5 : 1,
-          outline: isDraft ? `1px dashed ${theme.tokens.border}` : 'none',
-          outlineOffset: isDraft ? '3px' : 0,
-          wordBreak: 'break-word',
-          fontFamily: 'var(--font-body)',
-          lineHeight: 1.65,
-          letterSpacing: '0.01em',
-          textDecoration: isCancelled ? 'line-through' : 'none',
-        }}
+        className="relative"
+        style={{ maxWidth: mt.maxWidth }}
+        onContextMenu={onContextMenu}
       >
-        {content}
+        <div
+          className="relative text-[15px]"
+          style={{
+            padding: '11px 16px',
+            borderRadius: mt.radius,
+            // 始终沿用正常气泡配色 — pending/cancelled 只靠降低不透明度变"灰一点"
+            backgroundColor: variant.background,
+            color: variant.text,
+            border: variant.border ?? 'none',
+            boxShadow: (isDraft || isPending || isCancelled) ? 'none' : (variant.shadow ?? 'none'),
+            opacity: isDraft
+              ? 0.65
+              : isPending
+              ? (isHovered ? 0.72 : 0.55)
+              : isCancelled
+              ? 0.5
+              : 1,
+            outline: isDraft ? `1px dashed ${theme.tokens.border}` : 'none',
+            outlineOffset: isDraft ? '3px' : 0,
+            wordBreak: 'break-word',
+            fontFamily: 'var(--font-body)',
+            lineHeight: 1.65,
+            letterSpacing: '0.01em',
+            // pending 气泡整体可点击取消
+            cursor: isPending && onCancel ? 'pointer' : 'default',
+          }}
+          onClick={isPending && onCancel ? onCancel : undefined}
+          onMouseEnter={isPending && onCancel ? () => setIsHovered(true) : undefined}
+          onMouseLeave={isPending && onCancel ? () => setIsHovered(false) : undefined}
+          role={isPending && onCancel ? 'button' : undefined}
+          title={isPending && onCancel ? '点击取消发送' : undefined}
+          aria-label={isPending && onCancel ? `取消发送，剩余 ${secondsLeft ?? ''} 秒` : undefined}
+        >
+          {content}
+        </div>
 
-        {/* pending 状态：右上角悬浮倒计时 + × 取消按钮 */}
-        {isPending && onCancel && (
-          <button
-            onClick={onCancel}
-            className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full transition-transform hover:scale-110"
+        {/* pending：浮现的半透明倒计时徽章（仅展示倒计时，点击由气泡本体承担） */}
+        {isPending && secondsLeft !== null && (
+          <span
+            className="absolute -top-2 -right-2 flex items-center justify-center rounded-full"
             style={{
+              minWidth: '22px',
+              height: '22px',
+              padding: '0 6px',
               backgroundColor: theme.tokens.surfaceOverlay,
-              border: `1px solid ${theme.tokens.border}`,
-              color: theme.tokens.textMuted,
               backdropFilter: 'blur(8px)',
+              WebkitBackdropFilter: 'blur(8px)',
+              border: `1px solid ${theme.tokens.border}`,
+              color: theme.tokens.primary,
+              pointerEvents: 'none',
             }}
-            title="取消这条"
-            aria-label="取消这条"
           >
-            <X size={10} />
-          </button>
+            <span className="text-[10px] font-semibold" style={{ letterSpacing: '0.02em' }}>
+              {secondsLeft}s
+            </span>
+          </span>
         )}
       </div>
 
-      {/* pending 倒计时提示 */}
-      {isPending && secondsLeft !== null && (
-        <span
-          className="mt-1.5 text-[10px] flex items-center gap-1"
-          style={{ color: theme.tokens.textMuted, opacity: 0.6, letterSpacing: '0.03em' }}
-        >
-          剩余 {secondsLeft}s
-        </span>
-      )}
-
-      {/* cancelled 状态：底部 "重发" 按钮（仅 user 类消息可重发） */}
-      {isCancelled && onResend && role === 'user' && (
-        <button
-          onClick={onResend}
-          className="mt-1.5 flex items-center gap-1 text-[10px] transition-colors"
-          style={{
-            color: theme.tokens.primary,
-            opacity: 0.8,
-            letterSpacing: '0.03em',
-          }}
-        >
-          <RotateCcw size={9} />
-          重发
-        </button>
-      )}
+      {/* cancelled 状态：取消/重发/编辑等操作统一收归右键菜单
+          （pending 仍保留点击取消 — 时间敏感，需即时操作） */}
 
       {timestamp && !isSystem && !isPending && !isCancelled && (
         <span

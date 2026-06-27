@@ -4,10 +4,14 @@ import { db } from '@/lib/db';
 import { conversations, messages } from '@/lib/db/schema';
 import { eq, and } from 'drizzle-orm';
 
-// POST: 主人把"被 AI 取消的回复"之前的那条 user 消息复制到新记录 → 重新起 debounce timer
-// Body: { sourceUserMessageId: string }
-// 行为：读 sourceUserMessageId 的 content，写一条新 user 消息 (新 id)，后端会按现有 avatar_chat
-// 路径走（每发一条都触发 debounce 重置 — 即不需要专门起 timer，直接复用 POST /message 流程）
+// POST: 主人重新发送一条"被取消的 avatar 回复"
+// Body: { messageId: string }  — 被取消的那条 avatar 消息 id
+//
+// 语义：用原消息内容创建一条新消息，直接 visible（不经过 pending 预览窗口），
+// 出现在对话最新位置（新 createdAt）。
+//   - 不调 LLM（用原内容，不重新生成）
+//   - 不恢复原 cancelled 消息（保留 cancelled 作为主人端历史记录，AI 和访客不可见）
+//   - 直接 visible，访客立即可见
 //
 // 权限：仅主人
 export async function POST(
@@ -19,9 +23,9 @@ export async function POST(
 
   const { id: conversationId } = await params;
   const body = await request.json();
-  const { sourceUserMessageId } = body;
-  if (!sourceUserMessageId) {
-    return NextResponse.json({ error: '缺少 sourceUserMessageId' }, { status: 400 });
+  const { messageId } = body;
+  if (!messageId) {
+    return NextResponse.json({ error: '缺少 messageId' }, { status: 400 });
   }
 
   // 验证对话归属
@@ -36,33 +40,35 @@ export async function POST(
     return NextResponse.json({ error: '只对访客对话有效' }, { status: 400 });
   }
 
-  // 读源 user 消息
-  const srcList = await db.select()
+  // 校验目标消息确实是被取消的 avatar 消息
+  const msgList = await db.select()
     .from(messages)
     .where(and(
-      eq(messages.id, sourceUserMessageId),
+      eq(messages.id, messageId),
       eq(messages.conversationId, conversationId),
     ))
     .limit(1);
-  if (srcList.length === 0) {
-    return NextResponse.json({ error: '源消息不存在' }, { status: 404 });
+  if (msgList.length === 0) {
+    return NextResponse.json({ error: '消息不存在' }, { status: 404 });
   }
-  const src = srcList[0];
-  if (src.role !== 'user') {
-    return NextResponse.json({ error: '只能重发 user 类型的消息' }, { status: 400 });
+  const msg = msgList[0];
+  if (msg.role !== 'avatar') {
+    return NextResponse.json({ error: '只能重发 avatar 消息' }, { status: 400 });
+  }
+  if (msg.status !== 'cancelled') {
+    return NextResponse.json({ error: '只能重发已取消的消息' }, { status: 400 });
   }
 
-  // 直接复用 avatar_chat POST 流程
-  // （把写消息 + 起 debounce 集中在 message/route.ts 避免重复逻辑）
-  // 这里做最简：直接 fetch 同接口 /message POST
-  // 但为了不制造内部 HTTP 调用，改成 import 内部 handler
-  const { POST: messagePost } = await import('../message/route');
-  return messagePost(
-    new NextRequest(request.url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content: src.content }),
-    }),
-    { params: Promise.resolve({ id: conversationId }) }
-  );
+  // 用原内容创建新消息：新 id、新 createdAt（now）、直接 visible
+  // 原 cancelled 消息保持 cancelled（主人端历史可见，AI/访客不可见）
+  const newMsgId = crypto.randomUUID();
+  await db.insert(messages).values({
+    id: newMsgId,
+    conversationId,
+    role: 'avatar',
+    content: msg.content,
+    status: 'visible',
+  });
+
+  return NextResponse.json({ ok: true, newMessageId: newMsgId });
 }

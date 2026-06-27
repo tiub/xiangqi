@@ -25,3 +25,11 @@ export function getRealisticDelay(textLength: number): number {
   const jitter = Math.random() * 500;
   return Math.min(baseDelay + textLength * perCharDelay + jitter, 4000);
 }
+
+/** 累积窗口延迟 — 模拟真人"看到消息后思考"的时间 */
+export function getCoalesceDelay(textLength: number): number {
+  const baseDelay = 1500;
+  const perCharDelay = 5;
+  const jitter = Math.random() * 1000;
+  return Math.min(baseDelay + textLength * perCharDelay + jitter, 5000);
+}

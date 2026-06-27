@@ -1,10 +1,10 @@
 'use client';
 
-import React, { useCallback } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { useTheme } from '@/components/theme/ThemeProvider';
 import { MessageList } from './MessageList';
 import { ChatInput } from './ChatInput';
-import type { Message } from '@/types';
+import type { Message, QuoteRef } from '@/types';
 
 interface ChatContainerProps {
   messages: Array<Message>;
@@ -32,6 +32,36 @@ export function ChatContainer({
   onResendMessage,
 }: ChatContainerProps) {
   const { theme } = useTheme();
+  const [draft, setDraft] = useState('');
+  const [quote, setQuote] = useState<QuoteRef | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  // 引用：把消息塞进引用预览块，聚焦输入框等用户写回复
+  const handleQuoteMessage = useCallback((q: QuoteRef) => {
+    setQuote(q);
+    inputRef.current?.focus();
+  }, []);
+
+  // 编辑（复制到对话框）：把消息内容灌入草稿，清掉引用，聚焦输入框
+  const handleEditMessage = useCallback((content: string) => {
+    setQuote(null);
+    setDraft(content);
+    inputRef.current?.focus();
+  }, []);
+
+  const handleSubmit = useCallback(() => {
+    const reply = draft.trim();
+    if (!reply) return;
+    let content = reply;
+    if (quote) {
+      // markdown blockquote：AI 也能识别为引用
+      const quotedLines = quote.content.split('\n').map(l => `> ${l}`).join('\n');
+      content = `> 引用 ${quote.speakerLabel}：\n${quotedLines}\n\n${reply}`;
+    }
+    onSendMessage(content);
+    setDraft('');
+    setQuote(null);
+  }, [draft, quote, onSendMessage]);
 
   return (
     <div className="relative flex h-full flex-col">
@@ -62,8 +92,18 @@ export function ChatContainer({
         typingText={typingText}
         onCancelMessage={onCancelMessage}
         onResendMessage={onResendMessage}
+        onQuoteMessage={handleQuoteMessage}
+        onEditMessage={handleEditMessage}
       />
-      <ChatInput onSend={onSendMessage} placeholder={placeholder} />
+      <ChatInput
+        value={draft}
+        onChange={setDraft}
+        onSubmit={handleSubmit}
+        placeholder={placeholder}
+        quote={quote}
+        onClearQuote={() => setQuote(null)}
+        inputRef={inputRef}
+      />
     </div>
   );
 }

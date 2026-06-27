@@ -63,8 +63,41 @@ async function ensureTables() {
   for (const sql of migrations) {
     try {
       await client.execute(sql);
+      // 列已存在 — 静默忽略
     } catch (e) {
       // 列已存在 — 静默忽略
+    }
+  }
+
+  // ===== 一次性数据回填 =====
+  // 问题历史：
+  // 1. 最初 schema 用 CURRENT_TIMESTAMP → 存了 TEXT 字符串 "YYYY-MM-DD HH:MM:SS"
+  // 2. 后来改为 unixepoch() → 新数据存 INTEGER Unix 秒
+  // 3. SQLite 是弱类型，同一列混存 TEXT 和 INTEGER
+  // 4. ORDER BY created_at 时 INTEGER < TEXT → 新消息排到旧消息前面
+  //    → 前端滚到底部只看到旧消息 → "新消息消失"
+  //
+  // 修复策略（幂等，跑过一次后 WHERE 条件不再匹配）：
+  // - TEXT 格式：strftime('%s', ...) 转为 INTEGER Unix 秒
+  // - 0 值（旧回填遗留）：unixepoch() 填当前时间
+  const dataBackfills = [
+    `UPDATE messages SET created_at = strftime('%s', created_at) WHERE typeof(created_at) = 'text'`,
+    `UPDATE conversations SET created_at = strftime('%s', created_at) WHERE typeof(created_at) = 'text'`,
+    `UPDATE conversations SET updated_at = strftime('%s', updated_at) WHERE typeof(updated_at) = 'text'`,
+    `UPDATE users SET created_at = strftime('%s', created_at) WHERE typeof(created_at) = 'text'`,
+    `UPDATE users SET updated_at = strftime('%s', updated_at) WHERE typeof(updated_at) = 'text'`,
+    `UPDATE profiles SET created_at = strftime('%s', created_at) WHERE typeof(created_at) = 'text'`,
+    `UPDATE profiles SET updated_at = strftime('%s', updated_at) WHERE typeof(updated_at) = 'text'`,
+    `UPDATE messages SET created_at = unixepoch() WHERE created_at = 0`,
+    `UPDATE conversations SET created_at = unixepoch(), updated_at = unixepoch() WHERE created_at = 0 OR updated_at = 0`,
+    `UPDATE users SET created_at = unixepoch(), updated_at = unixepoch() WHERE created_at = 0 OR updated_at = 0`,
+    `UPDATE profiles SET created_at = unixepoch(), updated_at = unixepoch() WHERE created_at = 0 OR updated_at = 0`,
+  ];
+  for (const sql of dataBackfills) {
+    try {
+      await client.execute(sql);
+    } catch (e) {
+      console.error('Data backfill error:', e);
     }
   }
 }

@@ -8,8 +8,11 @@ export const users = sqliteTable('users', {
   passwordHash: text('password_hash').notNull(),
   themeId: text('theme_id').notNull().default('morning-light'),
   customThemeConfig: text('custom_theme_config'),
-  createdAt: integer('created_at', { mode: 'timestamp' }).notNull().default(sql`CURRENT_TIMESTAMP`),
-  updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // 用 unixepoch()（Unix 秒）而不要 CURRENT_TIMESTAMP（TEXT 字符串）：
+  // INTEGER + mode:'timestamp' 列存字符串会被 SQLite 类型亲和性吃掉，前端
+  // new Date(value*1000) 解到 0（= 1970-01-01 08:00 UTC+8），所有时间显示炸。
+  createdAt: integer('created_at', { mode: 'timestamp' }).notNull().default(sql`unixepoch()`),
+  updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull().default(sql`unixepoch()`),
 });
 
 // 画像表
@@ -18,8 +21,8 @@ export const profiles = sqliteTable('profiles', {
   userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   data: text('data', { mode: 'json' }).notNull().default({}),
   evolutionLog: text('evolution_log', { mode: 'json' }).notNull().default([]),
-  createdAt: integer('created_at', { mode: 'timestamp' }).notNull().default(sql`CURRENT_TIMESTAMP`),
-  updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  createdAt: integer('created_at', { mode: 'timestamp' }).notNull().default(sql`unixepoch()`),
+  updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull().default(sql`unixepoch()`),
 });
 
 // 对话表
@@ -31,8 +34,8 @@ export const conversations = sqliteTable('conversations', {
   visitorSessionId: text('visitor_session_id'),
   isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
   isOwnerInControl: integer('is_owner_in_control', { mode: 'boolean' }).notNull().default(false),
-  createdAt: integer('created_at', { mode: 'timestamp' }).notNull().default(sql`CURRENT_TIMESTAMP`),
-  updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  createdAt: integer('created_at', { mode: 'timestamp' }).notNull().default(sql`unixepoch()`),
+  updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull().default(sql`unixepoch()`),
 });
 
 // 消息表
@@ -49,7 +52,7 @@ export const messages = sqliteTable('messages', {
   status: text('status').notNull().default('visible'),
   revealAt: integer('reveal_at', { mode: 'timestamp_ms' }),
   metadata: text('metadata', { mode: 'json' }),
-  createdAt: integer('created_at', { mode: 'timestamp' }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  createdAt: integer('created_at', { mode: 'timestamp' }).notNull().default(sql`unixepoch()`),
 });
 
 // 导出类型

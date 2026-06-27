@@ -41,10 +41,29 @@
 - ✅ TODO 标记 0 个
 - ⚠️ 未做（已记录为后续）：前端"按节奏协议逐条显示"（设计文档 Phase 3 的 `<pause ms>` 标签）
 
+## 会话：2026-06-25
+
+### 修复：dev server 跨源保护导致字体 403 + HMR 断连
+
+- **状态：** complete
+- **动机：** `npm run dev` 后，从局域网 IP `http://192.168.31.245:3000` 访问时，
+  - `GET /__nextjs_font/geist-latin.woff2` → 403
+  - `ws://.../_next/webpack-hmr` → connection failed
+- **根因：** Next.js 16 默认对 dev-only 资源做跨源保护，只放行启动时声明的主机名（默认 `localhost`）。192.168.31.245 不在白名单 → 字体 403 / WebSocket 拒接。**两个错误是同一根因的两种表现。**
+- **修复（v2，env 驱动）：**
+  - 最初直接把 `192.168.31.245` 写死在 `next.config.ts` 里，但 IP 是个人开发环境元数据，硬编码会引入 DHCP 漂移 / 团队污染 git / 多设备维护成本。
+  - 改为从 `ALLOWED_DEV_ORIGINS` 环境变量读（逗号分隔多值），保持"配置进 env / 代码只读 env"的项目约定。
+  - [next.config.ts](file:///d:/agents/eme/next.config.ts)：`process.env.ALLOWED_DEV_ORIGINS` 解析后传入 `allowedDevOrigins`，未设置时退化为 Next.js 16 默认安全行为。
+  - [.env.example](file:///d:/agents/eme/.env.example)：增加该变量说明。
+  - 官方开关说明：[allowedDevOrigins.md](file:///d:/agents/eme/node_modules/next/dist/docs/01-app/03-api-reference/05-config/01-next-config-js/allowedDevOrigins.md)。仅 dev 模式生效，不是打补丁。
+- **用户侧需要做的（一次）：** 在自己的 `.env` 加一行 `ALLOWED_DEV_ORIGINS=192.168.31.245` 后重启 dev server。
+- **验证：** `npm run build` 通过；route 表完整。
+
 ## 错误日志
 | 时间戳 | 错误 | 尝试次数 | 解决方案 |
 |--------|------|---------|---------|
 | 2026-06-23 | 同秒插入的 N 条 `<msg>` 在 ORDER BY createdAt 顺序不稳定 | 1 | 改用 ORDER BY createdAt, rowid（rowid 单调递增兜底） |
+| 2026-06-25 | dev server 访问局域网 IP 时字体 403 + HMR 断连 | 1 | `allowedDevOrigins: ["192.168.31.245"]` |
 
 ## 五问重启检查
 | 问题 | 答案 |

@@ -143,8 +143,9 @@ export function buildAvatarChatMessages(
 
   const recentHistory = context.recentMessages.slice(-40);
   for (const msg of recentHistory) {
-    // 在分身对话中，avatar角色映射为assistant
-    const role = msg.role === 'avatar' ? 'assistant' : msg.role as 'user' | 'assistant';
+    // avatar = AI 回复，owner_override = 主人以分身身份发的消息
+    // 两者都是"分身说的话"，映射为 assistant；其余（user）保持 user
+    const role: 'user' | 'assistant' = msg.role === 'user' ? 'user' : 'assistant';
     messages.push({ role, content: msg.content });
   }
 

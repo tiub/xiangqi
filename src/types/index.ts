@@ -128,6 +128,13 @@ export interface MessageMetadata {
   profileUpdatesTriggered?: string[];
 }
 
+// 引用预览 — 右键"引用"后输入框上方显示的引用块
+export interface QuoteRef {
+  id: string;
+  content: string;
+  speakerLabel: string;
+}
+
 // ====== 主题 ======
 
 export interface ThemeDefinition {

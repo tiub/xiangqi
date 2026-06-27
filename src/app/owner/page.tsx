@@ -18,7 +18,50 @@ const STORAGE_KEYS = {
   mode: 'xiangqi_owner_mode',
   activeVisitorId: 'xiangqi_owner_active_visitor_id',
   sidebarCollapsed: 'xiangqi_owner_sidebar_collapsed',
+  pinnedVisitors: 'xiangqi_owner_pinned_visitors',
+  hiddenVisitors: 'xiangqi_owner_hidden_visitors',
+  seen: 'xiangqi_owner_seen', // { [visitorId]: lastSeenMs }
 };
+
+// 气泡自动消失时间（无 hover/点击交互时）
+const BUBBLE_AUTO_DISMISS_MS = 6000;
+
+// 读取 localStorage JSON 数组
+function readList(key: string): string[] {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return [];
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr.filter(x => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+// 写入 localStorage JSON 数组
+function writeList(key: string, list: string[]) {
+  try {
+    localStorage.setItem(key, JSON.stringify(list));
+  } catch {}
+}
+
+// 读取 localStorage JSON 对象
+function readMap<T = Record<string, number>>(key: string): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return {} as T;
+    return JSON.parse(raw) as T;
+  } catch {
+    return {} as T;
+  }
+}
+
+// 写入 localStorage JSON 对象
+function writeMap<T = Record<string, number>>(key: string, map: T) {
+  try {
+    localStorage.setItem(key, JSON.stringify(map));
+  } catch {}
+}
 
 export default function OwnerPage() {
   const { theme } = useTheme();
@@ -344,6 +387,15 @@ function VisitorsWorkspace({
   const [error, setError] = useState<string | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [bubble, setBubble] = useState<NewMessageBubble | null>(null);
+  const [bubblePaused, setBubblePaused] = useState(false);
+
+  // 主人端本地视图状态 — 仅存 localStorage，不影响数据本身
+  // （SSR 时 localStorage 不存在 → 必须用 useEffect 恢复避免 hydration mismatch；
+  //  这与项目原有的 setMode/setSidebarCollapsed 模式一致）
+  const [pinnedIds, setPinnedIds] = useState<string[]>([]);
+  const [hiddenIds, setHiddenIds] = useState<string[]>([]);
+  // seen map（{ visitorId: lastSeenMs }）— 用于后端算 unreadCount
+  const seenMapRef = useRef<Record<string, number>>({});
 
   // 已知时间戳：visitorId → lastMessageAt 毫秒数
   const knownTimestamps = useRef<Map<string, number>>(new Map());
@@ -354,12 +406,15 @@ function VisitorsWorkspace({
   // 是否已尝试恢复刷新前的访客选择（避免重复触发）
   const hasRestoredVisitor = useRef(false);
 
-  // 从 localStorage 恢复侧栏折叠状态
+  // 从 localStorage 恢复侧栏折叠状态 + pinned/hidden/seen
   useEffect(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.sidebarCollapsed);
       if (saved === 'true') setSidebarCollapsed(true);
     } catch {}
+    setPinnedIds(readList(STORAGE_KEYS.pinnedVisitors));
+    setHiddenIds(readList(STORAGE_KEYS.hiddenVisitors));
+    seenMapRef.current = readMap<Record<string, number>>(STORAGE_KEYS.seen);
   }, []);
 
   // 侧栏折叠状态写回
@@ -369,13 +424,51 @@ function VisitorsWorkspace({
     } catch {}
   }, [sidebarCollapsed]);
 
+  // 同步 activeVisitorIdRef（给轮询 effect 读，不依赖 effect 频繁重建）
   useEffect(() => {
     activeVisitorIdRef.current = activeVisitor?.id ?? null;
-    // 切换访客时，清除该访客的气泡
-    if (bubble && activeVisitor && bubble.visitorId === activeVisitor.id) {
-      setBubble(null);
-    }
   }, [activeVisitor]);
+
+  // 包装选中访客：在事件回调里同步更新 seen + 乐观清零未读 + 清气泡
+  // （不在 effect 里 setState — 避免 cascading renders）
+  const handleSelectVisitor = useCallback((v: VisitorItem | null) => {
+    if (v) {
+      const next = { ...seenMapRef.current, [v.id]: Date.now() };
+      seenMapRef.current = next;
+      writeMap(STORAGE_KEYS.seen, next);
+      // 立即清零该访客未读，避免等下次 polling
+      setVisitors(prev => prev.map(x =>
+        x.id === v.id ? { ...x, unreadCount: 0 } : x
+      ));
+      setBubble(prev => (prev && prev.visitorId === v.id ? null : prev));
+    }
+    onSelectVisitor(v);
+  }, [onSelectVisitor]);
+
+  // 切换置顶
+  const togglePin = useCallback((id: string) => {
+    setPinnedIds(prev => {
+      const next = prev.includes(id)
+        ? prev.filter(x => x !== id)
+        : [...prev, id];
+      writeList(STORAGE_KEYS.pinnedVisitors, next);
+      return next;
+    });
+  }, []);
+
+  // 隐藏（软删除 — 只是不在列表显示，数据保留）
+  const hideVisitor = useCallback((id: string) => {
+    setHiddenIds(prev => {
+      if (prev.includes(id)) return prev;
+      const next = [...prev, id];
+      writeList(STORAGE_KEYS.hiddenVisitors, next);
+      return next;
+    });
+    // 若隐藏的是当前选中访客，回到访客列表
+    if (activeVisitorIdRef.current === id) {
+      onSelectVisitor(null);
+    }
+  }, [onSelectVisitor]);
 
   // 拉取 + 轮询
   useEffect(() => {
@@ -383,7 +476,11 @@ function VisitorsWorkspace({
 
     async function loadVisitors(isPoll: boolean) {
       try {
-        const res = await fetch('/api/visitor');
+        const res = await fetch('/api/visitor', {
+          headers: {
+            'x-owner-seen': JSON.stringify(seenMapRef.current),
+          },
+        });
         if (!res.ok) throw new Error('加载失败');
         const data = await res.json();
         if (!mounted) return;
@@ -396,16 +493,18 @@ function VisitorsWorkspace({
             const savedVisitorId = localStorage.getItem(STORAGE_KEYS.activeVisitorId);
             if (savedVisitorId) {
               const matched = newVisitors.find(v => v.id === savedVisitorId);
-              if (matched) onSelectVisitor(matched);
+              if (matched) handleSelectVisitor(matched);
             }
           } catch {}
         }
 
-        // 检测新消息（非首次、非当前活跃访客）
+        // 检测新消息（非首次、非当前活跃访客、非已隐藏）
         if (!isFirstLoad.current) {
           const currentActiveId = activeVisitorIdRef.current;
+          const hiddenSet = new Set(readList(STORAGE_KEYS.hiddenVisitors));
           for (const v of newVisitors) {
             if (v.id === currentActiveId) continue;
+            if (hiddenSet.has(v.id)) continue;
             const known = knownTimestamps.current.get(v.id) || 0;
             const current = v.lastMessageAt ? new Date(v.lastMessageAt).getTime() : 0;
             if (current > known && current > 0) {
@@ -439,14 +538,14 @@ function VisitorsWorkspace({
       mounted = false;
       clearInterval(interval);
     };
-  }, [refreshKey, onSelectVisitor]);
+  }, [refreshKey, handleSelectVisitor]);
 
-  // 气泡 8 秒后自动消失
+  // 气泡自动消失（hover/点击交互时暂停）
   useEffect(() => {
-    if (!bubble) return;
-    const timer = setTimeout(() => setBubble(null), 8000);
+    if (!bubble || bubblePaused) return;
+    const timer = setTimeout(() => setBubble(null), BUBBLE_AUTO_DISMISS_MS);
     return () => clearTimeout(timer);
-  }, [bubble]);
+  }, [bubble, bubblePaused]);
 
   const handleBubbleClick = useCallback(() => {
     if (!bubble) return;
@@ -454,6 +553,9 @@ function VisitorsWorkspace({
     if (v) onSelectVisitor(v);
     setBubble(null);
   }, [bubble, visitors, onSelectVisitor]);
+
+  // 过滤掉隐藏的访客
+  const visibleVisitors = visitors.filter(v => !hiddenIds.includes(v.id));
 
   return (
     <>
@@ -512,11 +614,14 @@ function VisitorsWorkspace({
             </div>
             <div className="flex-1 overflow-y-auto">
               <VisitorList
-                visitors={visitors}
+                visitors={visibleVisitors}
                 loading={loading}
                 error={error}
-                onSelect={onSelectVisitor}
+                onSelect={handleSelectVisitor}
                 activeVisitorId={activeVisitor?.id}
+                pinnedIds={pinnedIds}
+                onTogglePin={togglePin}
+                onHide={hideVisitor}
               />
             </div>
           </motion.div>
@@ -601,16 +706,18 @@ function VisitorsWorkspace({
           </div>
         )}
 
-        {/* 新消息气泡 */}
+        {/* 新消息气泡 — 顶部居中，不挡底部输入框；hover 时暂停自动消失 */}
         <AnimatePresence>
           {bubble && (
             <motion.button
-              initial={{ opacity: 0, y: 24, scale: 0.9 }}
+              initial={{ opacity: 0, y: -24, scale: 0.9 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 24, scale: 0.9 }}
+              exit={{ opacity: 0, y: -24, scale: 0.9 }}
               transition={{ duration: 0.35, ease: theme.motion.easing.entrance }}
               onClick={handleBubbleClick}
-              className="absolute bottom-6 left-1/2 z-50 flex items-center gap-3 px-4 py-3 text-left"
+              onMouseEnter={() => setBubblePaused(true)}
+              onMouseLeave={() => setBubblePaused(false)}
+              className="absolute left-1/2 top-6 z-50 flex items-center gap-3 px-4 py-3 text-left"
               style={{
                 transform: 'translateX(-50%)',
                 backgroundColor: theme.tokens.surface,

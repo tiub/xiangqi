@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getOwnerSession } from '@/lib/auth/session';
 import { db } from '@/lib/db';
 import { conversations, messages } from '@/lib/db/schema';
-import { eq, sql } from 'drizzle-orm';
+import { eq, and, sql } from 'drizzle-orm';
 
 // GET: 获取对话详情和消息历史
 // - 主人(session): 自己的 self_talk / avatar_chat 都可看
@@ -35,20 +35,24 @@ export async function GET(
   // 消息可见性策略：
   // - 访客：只看 status='visible' (pending 在主人预览窗口内不可见；cancelled 完全不可见)
   // - 主人：看全部 (visible + pending + cancelled) — pending 需展示倒计时
-  //   （cancelled 暂时只给后端做"重发"使用，主人 UI 看 visible+pending 即可，cancelled
-  //    通过独立接口拿到以便做"重发"按钮）
-  //   这里为简化：主人也看到 cancelled（主人需知道"刚才那条被取消了"）
   //
-  // ORDER BY createdAt 后追加 rowid 兜底 — schema 当前是秒精度，<msg> 拆出来的多条
-  // 写库时可能同秒，rowid 单调递增保证顺序稳定。
-  const statusFilter = isOwner
-    ? sql``
-    : sql`AND status = 'visible'`;
-  const msgList = await db.all<typeof messages.$inferSelect>(sql`
-    SELECT * FROM messages
-    WHERE conversation_id = ${id} ${statusFilter}
-    ORDER BY created_at ASC, rowid ASC
-  `);
+  // 关键：请求带 visitorSessionId 就明确是访客视角，即使同浏览器带了主人 session cookie
+  // 也必须按访客权限处理（只看 visible）—— 否则主人在同浏览器打开 /r/[username] 访客页
+  // 时，session cookie 会让 isOwner=true，泄露 pending/cancelled 消息给访客端。
+  const isVisitorView = !!isVisitor;
+  const canSeeAll = isOwner && !isVisitorView;
+
+  // 顺序稳定性：schema 是秒精度，<msg> 拆出来的多条可能同秒。用 rowid 兜底保证稳定。
+  // 用 Drizzle typed select（不是 db.all(sql)）— 后者不应用 mode:'timestamp' 的 Date 转换，
+  // 会让前端 new Date(msg.createdAt) 拿到 undefined → Invalid Date。
+  const msgList = await db.select()
+    .from(messages)
+    .where(
+      canSeeAll
+        ? eq(messages.conversationId, id)
+        : and(eq(messages.conversationId, id), eq(messages.status, 'visible'))
+    )
+    .orderBy(messages.createdAt, sql`rowid`);
 
   return NextResponse.json({
     conversation: conv,

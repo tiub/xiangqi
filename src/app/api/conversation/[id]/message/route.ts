@@ -15,6 +15,47 @@ import { getRealisticDelay } from '@/lib/utils';
 // 这样：DB 每条独立存（无"3 变 1"），AI 看到完整 history 一次性回复
 const replyTimers = new Map<string, NodeJS.Timeout>();
 
+// ===== 主人预览窗口 =====
+// 每条 avatar 回复都先以 pending 入库，给主人 6-8s 决策窗口：
+//   - 期间主人可点气泡取消 → status=cancelled（访客永不可见）
+//   - 到期未被取消 → 自动翻转为 visible（访客轮询可见）
+// 6-8s 是主人轮询(2s)+阅读+决策+点击的合理反应时长；过短则取消形同虚设。
+const REVEAL_WINDOW_MS = 6000;
+const REVEAL_JITTER_MS = 2000;
+
+// 启动某条 pending 消息的 reveal 定时器（到期 pending → visible）
+// where status='pending' 兜底：若期间已被取消，不翻转
+function scheduleReveal(msgId: string, revealDelay: number) {
+  setTimeout(() => {
+    db.update(messages)
+      .set({ status: 'visible' })
+      .where(and(eq(messages.id, msgId), eq(messages.status, 'pending')))
+      .catch(err => console.error('Reveal timer error:', err));
+  }, revealDelay);
+}
+
+async function createPendingAvatarMessage(conversationId: string, content: string) {
+  const revealDelay = REVEAL_WINDOW_MS + Math.floor(Math.random() * REVEAL_JITTER_MS);
+  const revealAt = new Date(Date.now() + revealDelay);
+  const msgId = crypto.randomUUID();
+  await db.insert(messages).values({
+    id: msgId,
+    conversationId,
+    role: 'avatar',
+    content,
+    status: 'pending',
+    revealAt,
+  });
+  scheduleReveal(msgId, revealDelay);
+}
+
+// 清除会话级 debounce timer（访客连发时 clear 旧 timer 起新 timer）
+function clearReplyTimer(conversationId: string) {
+  const t = replyTimers.get(conversationId);
+  if (t) clearTimeout(t);
+  replyTimers.delete(conversationId);
+}
+
 async function runAvatarReply(conversationId: string) {
   replyTimers.delete(conversationId);
 
@@ -37,9 +78,16 @@ async function runAvatarReply(conversationId: string) {
     .limit(1);
   const ownerName = ownerResult.length > 0 ? ownerResult[0].username : conv.userId;
 
-  const history = await db.select({ role: messages.role, content: messages.content })
+  // AI 历史只看 visible 消息：
+  // - cancelled（主人取消）对 AI 不存在 — 否则 AI 会把已取消的回复当历史，
+  //   导致重新发送时 AI 说"你重复发送了"
+  // - pending（主人预览中）也不算已发生 — 避免 AI 把自己还没发出的回复当历史
+  const history = await db.select({ id: messages.id, role: messages.role, content: messages.content })
     .from(messages)
-    .where(eq(messages.conversationId, conversationId))
+    .where(and(
+      eq(messages.conversationId, conversationId),
+      eq(messages.status, 'visible'),
+    ))
     .orderBy(messages.createdAt)
     .then(rows => rows.slice(-40));
 
@@ -47,11 +95,17 @@ async function runAvatarReply(conversationId: string) {
   const lastUserMsg = [...history].reverse().find(m => m.role === 'user');
   if (!lastUserMsg) return;
 
+  // recentMessages 必须排除 lastUserMsg：
+  // buildAvatarChatMessages 的契约是 recentMessages=历史 + visitorMessage=本轮输入，
+  // 若 recentMessages 含 lastUserMsg，会与末尾 push 的 visitorMessage 重复，
+  // LLM 看到两条相同的 user 消息 → 误以为访客复读
+  const recentMessages = history.filter(m => m.id !== lastUserMsg.id);
+
   const avatarContext: AvatarChatContext = {
     profile,
     ownerName,
     intimacyLevel: 0.3,
-    recentMessages: history,
+    recentMessages,
   };
   const promptMessages = buildAvatarChatMessages(avatarContext, lastUserMsg.content);
 
@@ -63,52 +117,20 @@ async function runAvatarReply(conversationId: string) {
 
   // ===== 节奏协议 Phase 2: <msg> 拆分 + Phase 3: 主人预览窗口 =====
   // 真人聊天会拆成几条独立气泡。LLM 用 <msg> 标签包装，后端按标签拆成多条入库。
-  // - 有 <msg> 标签：每段写一条独立 avatar 消息
-  //   - 状态 = pending (主人后台可见，访客暂时看不到)
-  //   - revealAt = now + 2-3s 随机决策窗口
-  //   - 窗口到期自动 pending → visible
-  //   - 期间主人可点取消某条 → status = cancelled
-  // - 没有 <msg> 标签：整段作为一条直接 visible（向后兼容 + LLM 没遵守协议时的容错）
-  //
-  // 顺序稳定性：写入顺序就是 rowid 顺序，与 createdAt 一起 ORDER BY 兜底
-  // 保证 N 条 <msg> 按 LLM 输出顺序稳定返回。
+  // 统一走 createPendingAvatarMessage：
+  //   - 有 <msg> 标签：每段一条 pending avatar 消息
+  //   - 无 <msg> 标签：整段作为一条 pending avatar 消息（不再直接 visible）
+  //     —— 否则 LLM 偶尔漏标签时主人完全看不到预览态，取消窗口形同虚设。
+  // 顺序稳定性：写入顺序就是 rowid 顺序，与 createdAt 一起 ORDER BY 兜底。
   const parsed = parseMsgTags(fullContent);
-  if (parsed && parsed.length > 0) {
-    for (let i = 0; i < parsed.length; i++) {
-      // 后端随机 sleep 200-1500ms，模拟真人连发的时间间隔
-      if (i > 0) {
-        const pause = 200 + Math.random() * 1300; // 200-1500ms
-        await new Promise(resolve => setTimeout(resolve, pause));
-      }
-      // 主人决策窗口 2-3s（与"<msg> 之间间隔"独立）
-      const revealDelay = 2000 + Math.floor(Math.random() * 1000);
-      const revealAt = new Date(Date.now() + revealDelay);
-      const msgId = crypto.randomUUID();
-      await db.insert(messages).values({
-        id: msgId,
-        conversationId,
-        role: 'avatar',
-        content: parsed[i].text,
-        status: 'pending',
-        revealAt,
-      });
-      // 起一个独立 timer：revealDelay 后自动 pending → visible
-      // 若期间被主人取消，timer 触发时检查 status 仍为 pending 才翻转
-      setTimeout(() => {
-        db.update(messages)
-          .set({ status: 'visible' })
-          .where(and(eq(messages.id, msgId), eq(messages.status, 'pending')))
-          .catch(err => console.error('Reveal timer error:', err));
-      }, revealDelay);
+  const segments = parsed && parsed.length > 0 ? parsed.map(p => p.text) : [fullContent];
+  for (let i = 0; i < segments.length; i++) {
+    // 后端随机 sleep 200-1500ms，模拟真人连发的时间间隔
+    if (i > 0) {
+      const pause = 200 + Math.random() * 1300; // 200-1500ms
+      await new Promise(resolve => setTimeout(resolve, pause));
     }
-  } else {
-    // 容错：LLM 没按协议输出（漏了标签），整段作为一条直接 visible
-    await db.insert(messages).values({
-      id: crypto.randomUUID(),
-      conversationId,
-      role: 'avatar',
-      content: fullContent,
-    });
+    await createPendingAvatarMessage(conversationId, segments[i]);
   }
 }
 
@@ -142,8 +164,9 @@ export async function POST(
     if (!session) return NextResponse.json({ error: '未授权' }, { status: 401 });
 
     // 保存用户消息
+    const userMsgId = crypto.randomUUID();
     await db.insert(messages).values({
-      id: crypto.randomUUID(),
+      id: userMsgId,
       conversationId,
       role: incomingRole,
       content,
@@ -152,11 +175,14 @@ export async function POST(
     // 获取画像和对话历史
     const profileResult = await getUserProfile(conv.userId);
     const profile = profileResult?.profile ?? {};
-    const history = await db.select({ role: messages.role, content: messages.content })
+    // 排除刚写入的 userMsgId：
+    // buildSelfChatMessages 的契约是 recentMessages=历史 + userMessage=本轮输入，
+    // 若 history 含本轮 user 消息，会与末尾 push 的 userMessage 重复（与 avatar_chat 同款 bug）
+    const history = await db.select({ id: messages.id, role: messages.role, content: messages.content })
       .from(messages)
       .where(eq(messages.conversationId, conversationId))
       .orderBy(messages.createdAt)
-      .then(rows => rows.slice(-40));
+      .then(rows => rows.filter(r => r.id !== userMsgId).slice(-40));
 
     // 构建prompt
     const context: SelfChatContext = {

@@ -30,7 +30,10 @@ export function VisitorConversationDetail({
   const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
+    if (!conversationId) return;
     let aborted = false;
+    let interval: ReturnType<typeof setInterval> | null = null;
+
     async function load() {
       try {
         const res = await fetch(`/api/conversation/${conversationId}`);
@@ -45,8 +48,17 @@ export function VisitorConversationDetail({
         if (!aborted) setLoading(false);
       }
     }
+
+    // 主人预览窗口：访客发消息、AI 写 pending、pending → visible 都要实时看到
+    // 主人端 polling（2s）— 比访客端（1.2s）慢一些：主人不需要那么即时，但要在
+    // revealAt 窗口（2-3s）内发现 pending 消息以做 cancel 决策。
     load();
-    return () => { aborted = true; };
+    interval = setInterval(load, 2000);
+
+    return () => {
+      aborted = true;
+      if (interval) clearInterval(interval);
+    };
   }, [conversationId]);
 
   const handleToggleControl = useCallback(async () => {
@@ -143,12 +155,14 @@ export function VisitorConversationDetail({
     }
   }, [conversationId]);
 
-  const handleResendMessage = useCallback(async (sourceUserMessageId: string) => {
+  // messageId 是被取消的 avatar 消息 id（来自右键菜单）
+  // 后端 resend 路由会先 clearReplyTimer 再直接调 runAvatarReply — 不会重复写用户消息
+  const handleResendMessage = useCallback(async (messageId: string) => {
     try {
       const res = await fetch(`/api/conversation/${conversationId}/resend`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sourceUserMessageId }),
+        body: JSON.stringify({ messageId }),
       });
       if (res.ok) {
         const reloadRes = await fetch(`/api/conversation/${conversationId}`);
