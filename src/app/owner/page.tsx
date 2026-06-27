@@ -1,17 +1,17 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { MessageCircle, User, Users, PanelLeftClose, PanelLeftOpen, Mail } from 'lucide-react';
+import { MessageCircle, User, Users, PanelLeftClose, PanelLeftOpen, Mail, Smile } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useTheme } from '@/components/theme/ThemeProvider';
 import { ThemeSwitcher } from '@/components/theme/ThemeSwitcher';
 import { ProfilePanel } from '@/components/sidebar/ProfilePanel';
 import { SelfTalkPanel } from '@/components/owner/SelfTalkPanel';
+import { StickerManager } from '@/components/owner/StickerManager';
 import { VisitorList, VisitorItem } from '@/components/visitor/VisitorList';
 import { VisitorConversationDetail } from '@/components/visitor/VisitorConversationDetail';
 
-
-type Mode = 'self-talk' | 'profile' | 'visitors';
+type Mode = 'self-talk' | 'profile' | 'visitors' | 'stickers';
 
 // localStorage 键 — 持久化后台页面状态，刷新后保持原位
 const STORAGE_KEYS = {
@@ -71,6 +71,8 @@ export default function OwnerPage() {
   const [activeVisitor, setActiveVisitor] = useState<VisitorItem | null>(null);
   const [visitorRefreshKey, setVisitorRefreshKey] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  // 当前登录主人 ID — 用于 StickerManager 清 picker 缓存
+  const [ownerUserId, setOwnerUserId] = useState<string | null>(null);
   // 标记是否已挂载，避免挂载时的 effect 把 localStorage 的值清掉
   const ownerMounted = useRef(false);
 
@@ -78,7 +80,7 @@ export default function OwnerPage() {
   useEffect(() => {
     try {
       const savedMode = localStorage.getItem(STORAGE_KEYS.mode);
-      if (savedMode && ['self-talk', 'profile', 'visitors'].includes(savedMode)) {
+      if (savedMode && ['self-talk', 'profile', 'visitors', 'stickers'].includes(savedMode)) {
         setMode(savedMode as Mode);
       }
     } catch {}
@@ -123,6 +125,8 @@ export default function OwnerPage() {
           body: JSON.stringify({ action: 'check' }),
         });
         if (authRes.ok) {
+          const data = await authRes.json();
+          setOwnerUserId(data.user?.id ?? null);
           setShowLogin(false);
         } else {
           setShowLogin(true);
@@ -142,6 +146,8 @@ export default function OwnerPage() {
         body: JSON.stringify({ action: 'login', username, password }),
       });
       if (res.ok) {
+        const data = await res.json();
+        setOwnerUserId(data.user?.id ?? null);
         setShowLogin(false);
         setIsSetup(false);
       } else {
@@ -160,6 +166,8 @@ export default function OwnerPage() {
         body: JSON.stringify({ username, password }),
       });
       if (res.ok) {
+        const data = await res.json();
+        setOwnerUserId(data.user?.id ?? null);
         setShowLogin(false);
         setIsSetup(false);
       } else {
@@ -186,6 +194,7 @@ export default function OwnerPage() {
     { key: 'self-talk', label: '自我对话', icon: <MessageCircle size={15} /> },
     { key: 'profile', label: '我的画像', icon: <User size={15} /> },
     { key: 'visitors', label: '访客', icon: <Users size={15} /> },
+    { key: 'stickers', label: '表情包', icon: <Smile size={15} /> },
   ];
 
   return (
@@ -319,6 +328,25 @@ export default function OwnerPage() {
                 </div>
                 <ProfilePanel userId="" onTalkAbout={() => setMode('self-talk')} />
               </div>
+            </motion.section>
+          )}
+
+          {mode === 'stickers' && (
+            <motion.section
+              key="stickers"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.35, ease: theme.motion.easing.entrance }}
+              className="h-full w-full overflow-y-auto"
+            >
+              {ownerUserId ? (
+                <StickerManager ownerId={ownerUserId} />
+              ) : (
+                <div className="flex h-full items-center justify-center text-[13px]" style={{ color: theme.tokens.textMuted }}>
+                  加载中…
+                </div>
+              )}
             </motion.section>
           )}
 
