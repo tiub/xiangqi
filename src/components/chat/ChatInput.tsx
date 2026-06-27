@@ -1,9 +1,10 @@
 'use client';
 
 import React, { useState, useRef, useCallback, useEffect } from 'react';
-import { Send, X } from 'lucide-react';
+import { Send, X, Smile } from 'lucide-react';
 import { useTheme } from '@/components/theme/ThemeProvider';
-import type { QuoteRef } from '@/types';
+import { StickerPicker } from './StickerPicker';
+import type { QuoteRef, Sticker } from '@/types';
 
 interface ChatInputProps {
   value: string;
@@ -14,6 +15,9 @@ interface ChatInputProps {
   quote?: QuoteRef | null;
   onClearQuote?: () => void;
   inputRef?: React.RefObject<HTMLTextAreaElement | null>;
+  // 表情包 — ownerId 决定能选哪些（预设 + 主人自己的）
+  ownerId?: string | null;
+  onSendSticker?: (sticker: Sticker) => void;
 }
 
 export function ChatInput({
@@ -25,12 +29,16 @@ export function ChatInput({
   quote,
   onClearQuote,
   inputRef,
+  ownerId = null,
+  onSendSticker,
 }: ChatInputProps) {
   const { theme } = useTheme();
   const t = theme.components.input;
   const bt = theme.components.button;
 
   const [focused, setFocused] = useState(false);
+  const [stickerOpen, setStickerOpen] = useState(false);
+  const [stickerAnchor, setStickerAnchor] = useState<DOMRect | null>(null);
   const internalRef = useRef<HTMLTextAreaElement>(null);
   const textareaRef = inputRef ?? internalRef;
 
@@ -56,6 +64,17 @@ export function ChatInput({
   }, [value, textareaRef]);
 
   const canSend = value.trim().length > 0 && !disabled;
+
+  const handleToggleSticker = useCallback((e: React.MouseEvent<HTMLButtonElement>) => {
+    if (!onSendSticker) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    setStickerAnchor(rect);
+    setStickerOpen(v => !v);
+  }, [onSendSticker]);
+
+  const handlePickSticker = useCallback((s: Sticker) => {
+    onSendSticker?.(s);
+  }, [onSendSticker]);
 
   return (
     <div
@@ -160,6 +179,38 @@ export function ChatInput({
               letterSpacing: '0.01em',
             }}
           />
+          {/* 表情按钮 — 仅当 onSendSticker 提供时显示 */}
+          {onSendSticker && (
+            <button
+              onClick={handleToggleSticker}
+              aria-label="表情"
+              aria-expanded={stickerOpen}
+              className="flex flex-shrink-0 items-center justify-center transition-all duration-200"
+              style={{
+                width: '38px',
+                height: '38px',
+                borderRadius: bt.radius,
+                background: stickerOpen ? theme.tokens.backgroundSecondary : 'transparent',
+                color: stickerOpen ? theme.tokens.primary : theme.tokens.textMuted,
+                border: 'none',
+                cursor: 'pointer',
+              }}
+              onMouseEnter={(e) => {
+                if (!stickerOpen) {
+                  e.currentTarget.style.background = theme.tokens.backgroundSecondary;
+                  e.currentTarget.style.color = theme.tokens.text;
+                }
+              }}
+              onMouseLeave={(e) => {
+                if (!stickerOpen) {
+                  e.currentTarget.style.background = 'transparent';
+                  e.currentTarget.style.color = theme.tokens.textMuted;
+                }
+              }}
+            >
+              <Smile size={18} />
+            </button>
+          )}
           <button
             onClick={handleSubmit}
             disabled={!canSend}
@@ -197,6 +248,15 @@ export function ChatInput({
       >
         Enter 发送 · Shift + Enter 换行 · 右键消息查看更多操作
       </div>
+      {onSendSticker && (
+        <StickerPicker
+          open={stickerOpen}
+          ownerId={ownerId}
+          anchorRect={stickerAnchor}
+          onSelect={handlePickSticker}
+          onClose={() => setStickerOpen(false)}
+        />
+      )}
     </div>
   );
 }

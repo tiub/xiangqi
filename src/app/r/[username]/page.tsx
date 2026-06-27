@@ -5,7 +5,7 @@ import { useParams } from 'next/navigation';
 import { motion } from 'framer-motion';
 import { useTheme } from '@/components/theme/ThemeProvider';
 import { ChatContainer } from '@/components/chat/ChatContainer';
-import type { Message } from '@/types';
+import type { Message, Sticker } from '@/types';
 
 const POLL_INTERVAL_MS = 1200;
 
@@ -174,6 +174,49 @@ function RoomPage() {
     })();
   }, [conversationId, startPolling]);
 
+  // 访客发表情包 — 走和文字消息同样的路径，只是带 metadata
+  const handleSendSticker = useCallback((sticker: Sticker) => {
+    if (!conversationId) return;
+    const fallbackContent = `[表情：${sticker.label}]`;
+    const metadata = {
+      kind: 'sticker' as const,
+      stickerId: sticker.id,
+      src: sticker.src,
+      alt: sticker.label,
+      label: sticker.label,
+    };
+
+    setMessages(prev => [...prev, {
+      id: `temp_${Date.now()}`,
+      conversationId,
+      role: 'user',
+      content: fallbackContent,
+      status: 'visible',
+      metadata,
+      createdAt: new Date(),
+    }]);
+
+    (async () => {
+      try {
+        const res = await fetch(`/api/conversation/${conversationId}/message`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ content: fallbackContent, metadata }),
+        });
+
+        if (res.status === 200) {
+          const data = await res.json();
+          if (data.status === 'queued' || data.status === 'waiting_for_owner') {
+            startPolling();
+          }
+        }
+      } catch (error) {
+        console.error('Send sticker error:', error);
+        setIsTyping(false);
+      }
+    })();
+  }, [conversationId, startPolling]);
+
   if (loading) {
     return (
       <div
@@ -330,6 +373,8 @@ function RoomPage() {
           emptyHint={`你好，我是 ${ownerName}。有什么想聊的吗？`}
           isTyping={isTyping}
           typingText={`${ownerName} 在想`}
+          ownerId={ownerId || null}
+          onSendSticker={handleSendSticker}
         />
       </div>
     </div>

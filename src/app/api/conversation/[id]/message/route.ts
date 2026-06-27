@@ -3,12 +3,14 @@ import { getOwnerSession } from '@/lib/auth/session';
 import { db } from '@/lib/db';
 import { conversations, messages, users } from '@/lib/db/schema';
 import { eq, and } from 'drizzle-orm';
-import { streamChat } from '@/lib/ai/llm';
+import { streamChat, chatCompleteWithTools, type ChatMessage, type ToolDefinition } from '@/lib/ai/llm';
 import { buildSelfChatMessages, type SelfChatContext } from '@/lib/ai/prompts/self-chat';
 import { buildAvatarChatMessages, type AvatarChatContext } from '@/lib/ai/prompts/avatar-chat';
 import { getUserProfile, extractAndUpdateProfile } from '@/lib/ai/profile-engine';
-import { parseMsgTags } from '@/lib/ai/message-protocol';
+import { parseMessageSegments, type ParsedSegment } from '@/lib/ai/message-protocol';
+import { searchStickers, getStickerById } from '@/lib/ai/sticker-store';
 import { getRealisticDelay } from '@/lib/utils';
+import type { MessageMetadata } from '@/types';
 
 // ===== 会话级 debounce timer =====
 // 访客连发 N 条消息 → 每次 clear 旧 timer 起新 timer → 最后一条之后等 800-4000ms 调 LLM
@@ -34,7 +36,11 @@ function scheduleReveal(msgId: string, revealDelay: number) {
   }, revealDelay);
 }
 
-async function createPendingAvatarMessage(conversationId: string, content: string) {
+async function createPendingAvatarMessage(
+  conversationId: string,
+  content: string,
+  metadata?: MessageMetadata,
+) {
   const revealDelay = REVEAL_WINDOW_MS + Math.floor(Math.random() * REVEAL_JITTER_MS);
   const revealAt = new Date(Date.now() + revealDelay);
   const msgId = crypto.randomUUID();
@@ -45,6 +51,7 @@ async function createPendingAvatarMessage(conversationId: string, content: strin
     content,
     status: 'pending',
     revealAt,
+    metadata: metadata ?? null,
   });
   scheduleReveal(msgId, revealDelay);
 }
@@ -55,6 +62,29 @@ function clearReplyTimer(conversationId: string) {
   if (t) clearTimeout(t);
   replyTimers.delete(conversationId);
 }
+
+// ===== AI 表情包工具定义 =====
+// searchStickers: 让 LLM 在不知道有哪些表情可用时主动查询，避免凭空编造 sticker id
+const stickerTools: ToolDefinition[] = [
+  {
+    type: 'function',
+    function: {
+      name: 'searchStickers',
+      description:
+        '搜索可用的表情包。当回复想配一个表情（如笑、感动、安慰、惊讶等）但不确定有哪些表情可用时调用。返回候选列表，从中选一个 id 用于 <sticker id="..."/> 输出。',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: {
+            type: 'string',
+            description: '想表达的情绪或场景关键词，如"开心"、"打招呼"、"安慰对方"、"惊讶"',
+          },
+        },
+        required: ['query'],
+      },
+    },
+  },
+];
 
 async function runAvatarReply(conversationId: string) {
   replyTimers.delete(conversationId);
@@ -109,28 +139,81 @@ async function runAvatarReply(conversationId: string) {
   };
   const promptMessages = buildAvatarChatMessages(avatarContext, lastUserMsg.content);
 
-  // 流式累积（不向前端推流，avatar_chat 完全不流式渲染 — 等 [DONE] 一次性 reload）
-  let fullContent = '';
-  for await (const chunk of streamChat({ messages: promptMessages })) {
-    fullContent += chunk;
-  }
+  // avatar_chat 走非流式 + tool calling：LLM 可能先调 searchStickers 拿候选，
+  // 然后输出最终回复（含 <msg>...</msg> 和 <sticker id="..."/> 标签）。
+  // tool handler 在此闭包内引用 conv.userId —— 主人私域表情才能被搜到。
+  const ownerId = conv.userId;
+  const chatMessages: ChatMessage[] = promptMessages.map(m => ({
+    role: m.role as ChatMessage['role'],
+    content: m.content,
+  }));
 
-  // ===== 节奏协议 Phase 2: <msg> 拆分 + Phase 3: 主人预览窗口 =====
-  // 真人聊天会拆成几条独立气泡。LLM 用 <msg> 标签包装，后端按标签拆成多条入库。
-  // 统一走 createPendingAvatarMessage：
-  //   - 有 <msg> 标签：每段一条 pending avatar 消息
-  //   - 无 <msg> 标签：整段作为一条 pending avatar 消息（不再直接 visible）
-  //     —— 否则 LLM 偶尔漏标签时主人完全看不到预览态，取消窗口形同虚设。
+  const fullContent = await chatCompleteWithTools(
+    chatMessages,
+    stickerTools,
+    async (name, argsJson) => {
+      if (name !== 'searchStickers') return JSON.stringify({ error: 'unknown tool' });
+      let query = '';
+      try {
+        const args = JSON.parse(argsJson);
+        query = typeof args.query === 'string' ? args.query : '';
+      } catch {
+        return JSON.stringify({ error: 'invalid args' });
+      }
+      const hits = await searchStickers(query, ownerId);
+      // 只回必要字段，避免 token 浪费
+      return JSON.stringify({
+        count: hits.length,
+        stickers: hits.map(h => ({
+          id: h.id,
+          label: h.label,
+          description: h.description,
+          tags: h.tags,
+          kind: h.kind,
+        })),
+      });
+    },
+  );
+
+  // ===== 节奏协议 Phase 2: <msg> 拆分 + Phase 3: <sticker> 表情 =====
+  // parseMessageSegments 同时识别 <msg> 文字段和 <sticker id="..."/> 自闭合段。
+  //   - 有任何标签 → 按段产出多条 pending avatar 消息（文字 / 表情分别独立气泡）
+  //   - 没有任何标签 → 整段作为一条 pending avatar 消息（LLM 偶尔漏标签的兜底）
   // 顺序稳定性：写入顺序就是 rowid 顺序，与 createdAt 一起 ORDER BY 兜底。
-  const parsed = parseMsgTags(fullContent);
-  const segments = parsed && parsed.length > 0 ? parsed.map(p => p.text) : [fullContent];
+  const parsed = parseMessageSegments(fullContent);
+  const segments: ParsedSegment[] = parsed ?? [{ type: 'text', text: fullContent }];
+
   for (let i = 0; i < segments.length; i++) {
     // 后端随机 sleep 200-1500ms，模拟真人连发的时间间隔
     if (i > 0) {
       const pause = 200 + Math.random() * 1300; // 200-1500ms
       await new Promise(resolve => setTimeout(resolve, pause));
     }
-    await createPendingAvatarMessage(conversationId, segments[i]);
+    const seg = segments[i];
+    if (seg.type === 'text') {
+      const text = seg.text.trim();
+      if (!text) continue;
+      await createPendingAvatarMessage(conversationId, text);
+    } else {
+      // sticker 段 — 查 stickers 表拿到 src/kind/label，存为 metadata.kind='sticker'
+      const sticker = await getStickerById(seg.stickerId, ownerId);
+      if (!sticker) {
+        // sticker 不存在或非该主人私域 — 当无效，跳过（不发空气泡）
+        // 但 LLM 主动输出过 sticker，说明它想发——记录一条回退文本避免完全无响应
+        await createPendingAvatarMessage(conversationId, `[表情：未知（${seg.stickerId}）]`);
+        continue;
+      }
+      const metadata: MessageMetadata = {
+        kind: 'sticker',
+        stickerId: sticker.id,
+        src: sticker.src,
+        alt: sticker.label,
+        label: sticker.label,
+      };
+      // content 存可读文本作回退（DB 检索 / 历史回放 / 复制场景用）
+      const fallbackContent = `[表情：${sticker.label}]`;
+      await createPendingAvatarMessage(conversationId, fallbackContent, metadata);
+    }
   }
 }
 
@@ -143,11 +226,31 @@ export async function POST(
 
   const { id: conversationId } = await params;
   const body = await request.json();
-  const { content, role: requestedRole = 'user' } = body;
+  const { content, role: requestedRole = 'user', metadata: rawMetadata } = body;
 
   if (!content) return NextResponse.json({ error: '缺少消息内容' }, { status: 400 });
 
   const incomingRole = requestedRole === 'owner_override' ? 'owner_override' : 'user';
+
+  // 校验 metadata — 只接受合法 sticker 形状，其余忽略
+  // sticker 消息 content 必须是可读回退文本（前端构造，如 "[表情：得意]"）
+  let incomingMetadata: MessageMetadata | null = null;
+  if (
+    rawMetadata &&
+    typeof rawMetadata === 'object' &&
+    rawMetadata.kind === 'sticker' &&
+    typeof rawMetadata.stickerId === 'string' &&
+    typeof rawMetadata.src === 'string' &&
+    typeof rawMetadata.label === 'string'
+  ) {
+    incomingMetadata = {
+      kind: 'sticker',
+      stickerId: rawMetadata.stickerId,
+      src: rawMetadata.src,
+      alt: typeof rawMetadata.alt === 'string' ? rawMetadata.alt : rawMetadata.label,
+      label: rawMetadata.label,
+    };
+  }
 
   // 验证对话归属
   const convList = await db.select()
@@ -170,6 +273,7 @@ export async function POST(
       conversationId,
       role: incomingRole,
       content,
+      metadata: incomingMetadata,
     });
 
     // 获取画像和对话历史
@@ -273,6 +377,7 @@ export async function POST(
       conversationId,
       role: incomingRole,
       content,
+      metadata: incomingMetadata,
     });
 
     // 2) 主人接管中 → 不调 AI，等主人输入
@@ -282,6 +387,7 @@ export async function POST(
 
     // 3) 会话级 debounce：clear 旧 timer，按最新一条长度起新 timer
     //    访客连发 N 条 → 每条都重置 → 真正停手后 800-4000ms 调 LLM 一次性回复
+    //    sticker 消息也要触发 debounce —— 真人发完表情对方也可能继续回话
     const oldTimer = replyTimers.get(conversationId);
     if (oldTimer) clearTimeout(oldTimer);
 

@@ -44,6 +44,8 @@ export const conversations = sqliteTable('conversations', {
 //         'cancelled' 主人取消 — 访客看不到，主人可重发
 //         'cancelled_user' 用户消息被主人取消 (为未来预留，目前不会走这个状态)
 // revealAt: pending → visible 的预期时间 (毫秒 unix timestamp，null = 不限)
+// metadata.kind === 'sticker' 时表示这条消息是表情包气泡：
+//   content 存可读文本（如 "[表情：得意]"）作回退，metadata.stickerId/src/alt 是真相源
 export const messages = sqliteTable('messages', {
   id: text('id').primaryKey(),
   conversationId: text('conversation_id').notNull().references(() => conversations.id, { onDelete: 'cascade' }),
@@ -55,9 +57,29 @@ export const messages = sqliteTable('messages', {
   createdAt: integer('created_at', { mode: 'timestamp' }).notNull().default(sql`unixepoch()`),
 });
 
+// 表情包表
+// ownerUserId = NULL 表示系统预设（全局共享，所有主人可用）
+// ownerUserId = <具体 ID> 表示该主人自上传的私域表情包
+// kind: 'emoji' → src 存单个 emoji 字符（渲染为大字号字符，无需图片文件）
+//       'image' → src 存相对路径（如 /stickers/<ownerId>/<id>.png）
+// tags: TEXT(JSON) 数组，用于 AI tool 模糊匹配
+export const stickers = sqliteTable('stickers', {
+  id: text('id').primaryKey(),
+  ownerUserId: text('owner_user_id').references(() => users.id, { onDelete: 'cascade' }), // null = 系统预设
+  label: text('label').notNull(), // 短标签，如 "得意"
+  description: text('description').notNull(), // 场景化描述，如 "嘴角上扬，眼神带点小骄傲"
+  tags: text('tags', { mode: 'json' }).notNull().default([]), // string[]
+  kind: text('kind').notNull(), // 'emoji' | 'image'
+  src: text('src').notNull(), // emoji 字符 或 图片 URL
+  sortOrder: integer('sort_order').notNull().default(0),
+  createdAt: integer('created_at', { mode: 'timestamp' }).notNull().default(sql`unixepoch()`),
+});
+
 // 导出类型
 export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
 export type Profile = typeof profiles.$inferSelect;
 export type Conversation = typeof conversations.$inferSelect;
 export type Message = typeof messages.$inferSelect;
+export type Sticker = typeof stickers.$inferSelect;
+export type NewSticker = typeof stickers.$inferInsert;

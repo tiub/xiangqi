@@ -4,7 +4,7 @@ import React, { useCallback, useRef, useState } from 'react';
 import { useTheme } from '@/components/theme/ThemeProvider';
 import { MessageList } from './MessageList';
 import { ChatInput } from './ChatInput';
-import type { Message, QuoteRef } from '@/types';
+import type { Message, QuoteRef, Sticker } from '@/types';
 
 interface ChatContainerProps {
   messages: Array<Message>;
@@ -17,6 +17,9 @@ interface ChatContainerProps {
   typingText?: string;
   onCancelMessage?: (messageId: string) => void;
   onResendMessage?: (messageId: string) => void;
+  // 表情包 — ownerId 决定可选范围（预设 + 主人自己的）；onSendSticker 不传则隐藏表情按钮
+  ownerId?: string | null;
+  onSendSticker?: (sticker: Sticker) => void;
 }
 
 export function ChatContainer({
@@ -30,6 +33,8 @@ export function ChatContainer({
   typingText,
   onCancelMessage,
   onResendMessage,
+  ownerId,
+  onSendSticker,
 }: ChatContainerProps) {
   const { theme } = useTheme();
   const [draft, setDraft] = useState('');
@@ -103,6 +108,8 @@ export function ChatContainer({
         quote={quote}
         onClearQuote={() => setQuote(null)}
         inputRef={inputRef}
+        ownerId={ownerId}
+        onSendSticker={onSendSticker}
       />
     </div>
   );

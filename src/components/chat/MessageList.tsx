@@ -211,6 +211,7 @@ export function MessageList({
               timestamp={new Date(msg.createdAt)}
               viewerRole={viewerRole}
               onContextMenu={(e) => handleContextMenu(e, msg.id)}
+              metadata={msg.metadata}
             />
           </motion.div>
         ))}

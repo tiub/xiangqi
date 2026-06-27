@@ -5,7 +5,7 @@ import { ArrowLeft } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { useTheme } from '@/components/theme/ThemeProvider';
 import { ChatContainer } from '@/components/chat/ChatContainer';
-import type { Message } from '@/types';
+import type { Message, Sticker } from '@/types';
 
 interface VisitorConversationDetailProps {
   conversationId: string;
@@ -24,6 +24,7 @@ export function VisitorConversationDetail({
 }: VisitorConversationDetailProps) {
   const { theme } = useTheme();
   const [messages, setMessages] = useState<Message[]>([]);
+  const [ownerId, setOwnerId] = useState<string | null>(null);
   const [isOwnerInControl, setIsOwnerInControl] = useState(initialIsOwnerInControl);
   const [isTyping, setIsTyping] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -43,6 +44,10 @@ export function VisitorConversationDetail({
         // 关键：从 API 读出该对话自己的 isOwnerInControl，不能用 prop 的"最新一条"
         if (data.conversation && typeof data.conversation.isOwnerInControl === 'boolean') {
           setIsOwnerInControl(data.conversation.isOwnerInControl);
+        }
+        // 拿到 ownerId 后存起来，给 ChatContainer 用于表情包范围
+        if (data.conversation && typeof data.conversation.userId === 'string') {
+          setOwnerId(data.conversation.userId);
         }
       } finally {
         if (!aborted) setLoading(false);
@@ -121,6 +126,51 @@ export function VisitorConversationDetail({
       });
 
       // 后端一律 200（avatar_chat 走 200 + 写 DB，主人接管不调 LLM）
+      if (res.ok) {
+        const reloadRes = await fetch(`/api/conversation/${conversationId}`);
+        const reloadData = await reloadRes.json();
+        setMessages(reloadData.messages ?? []);
+      }
+    } catch (e) {
+      if ((e as Error).name !== 'AbortError') console.error(e);
+    } finally {
+      abortRef.current = null;
+    }
+  }, [conversationId, ensureOwnerInControl]);
+
+  // 主人接管中发表情包 — 与文字消息同路径，带 metadata
+  const handleSendSticker = useCallback(async (sticker: Sticker) => {
+    await ensureOwnerInControl();
+    const fallbackContent = `[表情：${sticker.label}]`;
+    const metadata = {
+      kind: 'sticker' as const,
+      stickerId: sticker.id,
+      src: sticker.src,
+      alt: sticker.label,
+      label: sticker.label,
+    };
+
+    setMessages(prev => [...prev, {
+      id: `temp_owner_${Date.now()}`,
+      conversationId,
+      role: 'owner_override',
+      content: fallbackContent,
+      status: 'visible',
+      metadata,
+      createdAt: new Date(),
+    }]);
+
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    try {
+      const res = await fetch(`/api/conversation/${conversationId}/message`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content: fallbackContent, role: 'owner_override', metadata }),
+        signal: controller.signal,
+      });
       if (res.ok) {
         const reloadRes = await fetch(`/api/conversation/${conversationId}`);
         const reloadData = await reloadRes.json();
@@ -329,6 +379,8 @@ export function VisitorConversationDetail({
           typingText={isOwnerInControl ? `${visitorLabel} 在想` : 'AI 在想'}
           onCancelMessage={handleCancelMessage}
           onResendMessage={handleResendMessage}
+          ownerId={ownerId}
+          onSendSticker={handleSendSticker}
         />
       </div>
     </div>

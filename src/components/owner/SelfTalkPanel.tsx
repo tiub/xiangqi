@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useTheme } from '@/components/theme/ThemeProvider';
 import { ChatContainer } from '@/components/chat/ChatContainer';
-import type { Conversation, Message } from '@/types';
+import type { Conversation, Message, Sticker } from '@/types';
 
 interface SelfTalkPanelProps {
   onError: (message: string) => void;
@@ -12,6 +12,7 @@ interface SelfTalkPanelProps {
 export function SelfTalkPanel({ onError }: SelfTalkPanelProps) {
   const { theme } = useTheme();
   const [conversationId, setConversationId] = useState<string | null>(null);
+  const [ownerId, setOwnerId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [isTyping, setIsTyping] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -38,6 +39,7 @@ export function SelfTalkPanel({ onError }: SelfTalkPanelProps) {
 
         if (mounted && conv) {
           setConversationId(conv.id);
+          setOwnerId(conv.userId);
         }
       } catch {
         if (mounted) onError('初始化自我对话失败');
@@ -136,6 +138,72 @@ export function SelfTalkPanel({ onError }: SelfTalkPanelProps) {
     }
   }, [conversationId, onError]);
 
+  // 主人在自我对话里发表情包 — self_talk 走 SSE 流，但表情包只是个静态消息
+  // 我们仍走 message POST（带 metadata），后端会写一条 user sticker 消息并触发 AI 回复
+  const handleSendSticker = useCallback(async (sticker: Sticker) => {
+    if (!conversationId) return;
+    const fallbackContent = `[表情：${sticker.label}]`;
+    const metadata = {
+      kind: 'sticker' as const,
+      stickerId: sticker.id,
+      src: sticker.src,
+      alt: sticker.label,
+      label: sticker.label,
+    };
+
+    setMessages(prev => [...prev, {
+      id: `temp_user_${Date.now()}`,
+      conversationId,
+      role: 'user',
+      content: fallbackContent,
+      status: 'visible',
+      metadata,
+      createdAt: new Date(),
+    }]);
+
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setIsTyping(true);
+
+    try {
+      const res = await fetch(`/api/conversation/${conversationId}/message`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content: fallbackContent, metadata }),
+        signal: controller.signal,
+      });
+      if (!res.ok || !res.body) {
+        onError('消息发送失败');
+        return;
+      }
+      // 消费流（和文字消息一致），等 [DONE] reload
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let done = false;
+      while (!done) {
+        const { done: readerDone, value } = await reader.read();
+        if (readerDone) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+        for (const line of lines) {
+          if (!line.startsWith('data: ')) continue;
+          if (line.slice(6).trim() === '[DONE]') { done = true; break; }
+        }
+      }
+      const reloadRes = await fetch(`/api/conversation/${conversationId}`);
+      const reloadData = await reloadRes.json();
+      setMessages(reloadData.messages ?? []);
+    } catch (e) {
+      if ((e as Error).name !== 'AbortError') onError('连接中断');
+    } finally {
+      setIsTyping(false);
+      abortRef.current = null;
+    }
+  }, [conversationId, onError]);
+
   if (loading) {
     return (
       <div className="flex h-full w-full flex-col overflow-hidden">
@@ -219,6 +287,8 @@ export function SelfTalkPanel({ onError }: SelfTalkPanelProps) {
           emptyHint="开始聊聊吧 — 这是你和 AI 之间持续的对话"
           isTyping={isTyping}
           typingText="AI 在想"
+          ownerId={ownerId}
+          onSendSticker={handleSendSticker}
         />
       </div>
     </div>

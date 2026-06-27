@@ -126,6 +126,16 @@ export interface Message {
 export interface MessageMetadata {
   isDraft?: boolean;
   profileUpdatesTriggered?: string[];
+  // kind === 'sticker' 时表示这条消息是表情包气泡（独立气泡，无文字气泡容器）
+  //   stickerId: 引用 stickers 表 id（用于后续查询/删除/审计）
+  //   src:       渲染时用的资源（emoji 字符或图片 URL）— 冗余存一份避免每次发消息都查表
+  //   alt:       无法渲染时的回退文本
+  //   label:     短标签，用于右键菜单"复制"等场景的可读描述
+  kind?: 'sticker';
+  stickerId?: string;
+  src?: string;
+  alt?: string;
+  label?: string;
 }
 
 // 引用预览 — 右键"引用"后输入框上方显示的引用块
@@ -266,4 +276,20 @@ export interface SidebarThemeTokens {
   itemActive: string;
   text: string;
   textMuted: string;
+}
+
+// ====== 表情包 ======
+
+export type StickerKind = 'emoji' | 'image';
+
+export interface Sticker {
+  id: string;
+  ownerUserId: string | null; // null = 系统预设（全局共享）
+  label: string;
+  description: string;
+  tags: string[];
+  kind: StickerKind;
+  src: string; // emoji 字符 或 图片 URL
+  sortOrder: number;
+  createdAt: Date;
 }
