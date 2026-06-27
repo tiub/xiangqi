@@ -72,7 +72,7 @@ function StickerCard({ sticker, readonly, onDelete }: StickerCardProps) {
         className="mt-0.5 text-center text-[10px]"
         style={{ color: theme.tokens.textMuted, opacity: 0.7, lineHeight: 1.3 }}
       >
-        {sticker.tags.slice(0, 3).join(' · ')}
+        {(sticker.tags || []).slice(0, 3).join(' · ')}
       </div>
 
       {!readonly && onDelete && (
@@ -329,7 +329,7 @@ function AddStickerPanel({ ownerId, onClose, onAdded }: AddStickerPanelProps) {
                 Emoji 字符
               </label>
               <input
-                value={emojiSrc}
+                value={emojiSrc || ''}
                 onChange={(e) => setEmojiSrc(e.target.value)}
                 placeholder="如 😊 或 🫶"
                 maxLength={16}
@@ -393,13 +393,13 @@ function AddStickerPanel({ ownerId, onClose, onAdded }: AddStickerPanelProps) {
             </div>
           )}
 
-          {/* 标签 */}
+          {/* 名称 — 显示在表情下方，气泡 title 也用它 */}
           <div>
             <label className="mb-1.5 block text-[11px]" style={{ color: theme.tokens.textMuted, letterSpacing: '0.04em' }}>
-              短标签（≤12 字）
+              名称（≤12 字 · 显示在表情下方）
             </label>
             <input
-              value={label}
+              value={label || ''}
               onChange={(e) => setLabel(e.target.value)}
               placeholder="如 得意 / 撒娇"
               maxLength={12}
@@ -407,13 +407,13 @@ function AddStickerPanel({ ownerId, onClose, onAdded }: AddStickerPanelProps) {
             />
           </div>
 
-          {/* 描述 */}
+          {/* 场景描述 — AI 搜索时的语义匹配靠这个 */}
           <div>
             <label className="mb-1.5 block text-[11px]" style={{ color: theme.tokens.textMuted, letterSpacing: '0.04em' }}>
-              场景化描述（3-100 字 · AI 搜索靠这个）
+              场景描述（3-100 字 · AI 靠这个判断该用哪个表情）
             </label>
             <textarea
-              value={description}
+              value={description || ''}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="如 嘴角上扬，眼神带点小骄傲，得意但不张扬"
               rows={2}
@@ -422,13 +422,13 @@ function AddStickerPanel({ ownerId, onClose, onAdded }: AddStickerPanelProps) {
             />
           </div>
 
-          {/* 标签 tags */}
+          {/* 搜索关键词 — AI 通过这些词匹配表情 */}
           <div>
             <label className="mb-1.5 block text-[11px]" style={{ color: theme.tokens.textMuted, letterSpacing: '0.04em' }}>
-              标签（逗号分隔 · 至少 1 个）
+              搜索关键词（逗号分隔 · 至少 1 个 · 用于 AI 搜索匹配）
             </label>
             <input
-              value={tags}
+              value={tags || ''}
               onChange={(e) => setTags(e.target.value)}
               placeholder="得意, 骄傲, 自信, smirk"
               style={inputStyle}

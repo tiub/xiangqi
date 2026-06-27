@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X } from 'lucide-react';
 import { useTheme } from '@/components/theme/ThemeProvider';
@@ -152,7 +153,11 @@ export function StickerPicker({
     onClose();
   }, [onSelect, onClose]);
 
-  return (
+  // 用 createPortal 渲染到 body — 跳出 ChatInput 容器的 backdrop-filter 包含块
+  // （backdrop-filter 会把 position:fixed 子元素锁定到该容器内，导致弹层被裁切不可见）
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
     <AnimatePresence>
       {open && (
         <motion.div
@@ -289,6 +294,7 @@ export function StickerPicker({
           </div>
         </motion.div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body
   );
 }
