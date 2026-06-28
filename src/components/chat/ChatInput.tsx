@@ -255,6 +255,7 @@ export function ChatInput({
           anchorRect={stickerAnchor}
           onSelect={handlePickSticker}
           onClose={() => setStickerOpen(false)}
+          query={value}
         />
       )}
     </div>

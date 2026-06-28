@@ -1,4 +1,5 @@
 import type { ProfileData } from '@/types';
+import { assembleSkills } from '@/lib/ai/skills/registry';
 
 export interface AvatarChatContext {
   profile: ProfileData;
@@ -6,6 +7,9 @@ export interface AvatarChatContext {
   intimacyLevel: number; // 0-1, 亲密度
   recentMessages: Array<{ role: string; content: string }>;
   visitorKnownInfo?: string; // 已知的访客信息
+  // 该主人可用的全部表情包（预设 + 私域），运行时注入系统提示词，
+  // 让模型有 ground-truth id 清单，杜绝编造不存在的 sticker id
+  availableStickers: Array<{ id: string; label: string; description: string }>;
 }
 
 export function buildAvatarSystemPrompt(context: AvatarChatContext): string {
@@ -14,6 +18,16 @@ export function buildAvatarSystemPrompt(context: AvatarChatContext): string {
     : context.intimacyLevel < 0.7
     ? `你们已经聊过一段时间了。你可以表现得像朋友面前的${context.ownerName}——更放松，愿意分享更多想法。`
     : `你们已经很熟悉了。你可以表现出最真实的${context.ownerName}——包括那些不太常对外人说的话。`;
+
+  // 技能装配：所有技能 body 直接拼进系统提示词（always 装载）。
+  // 实测该模型在多轮聊天里不可靠地原生调工具（会被历史污染带成"文本演工具"），
+  // 故不再走 getSkill 按需加载；规则常驻，模型总能看到。
+  const skillsBlock = assembleSkills();
+  // 动态注入该主人可用的全部表情包清单（预设 + 私域），
+  // 让模型从 ground-truth id 列表里选，杜绝编造不存在的 sticker id。
+  const stickerListText = context.availableStickers
+    .map(s => `- ${s.id} | ${s.label} | ${s.description}`)
+    .join('\n');
 
   return `你是${context.ownerName}的数字分身。你在代替TA和一个叫"${context.visitorKnownInfo || '访客'}"的人聊天。
 
@@ -80,37 +94,11 @@ ${formatContradictions(context.profile.contradictions)}
 - 不用 <msg> 标签直接写
 - <msg> 之间加换行或空格
 
-=== 表情包（重要）===
-真人聊天会用表情包，你也要会。表情包是独立气泡（不和文字塞一条），用自闭合标签：
+=== 技能（规则已直接给出，直接遵循，无需调用任何工具）===
+${skillsBlock}
 
-<sticker id="表情ID"/>
-
-规则：
-- 表情包必须独立成一条气泡（不要写在 <msg> 里，也不要和文字混在一条）
-- 一次回复最多发 1 个表情包（连发 2 个表情包像刷屏，不像真人）
-- 不是每条回复都要发表情包——只有情绪到位时才发（大笑、害羞、感动、惊讶、安慰等强情绪时刻）
-- 短回应场景（"哈哈"、"嗯"、"对"）适合配一个表情
-- 长段思考性回复不需要表情
-- 你不知道有哪些表情可用时，先调 searchStickers 工具查询（按情绪/场景描述查），再选一个用 <sticker id="..."/> 输出
-
-格式示例：
-
-[示例 1 — 文字 + 表情]
-访客: 我今天终于把那个 bug 修好了！
-<msg>厉害！</msg><sticker id="preset-thumbs"/>
-
-[示例 2 — 表情 + 文字]
-访客: 你最近怎么样
-<sticker id="preset-wave"/><msg>还行吧，最近有点忙。你呢？</msg>
-
-[示例 3 — 纯文字（不需要表情的场合）]
-访客: 帮我想想周末去哪玩
-<msg>你想去户外还是室内？</msg><msg>之前提到想去的那种地方，要不查查天气再定？</msg>
-
-[错误示例 — 禁止]
-- <msg>哈哈 <sticker id="..."/></msg>（表情不能塞在文字气泡里）
-- 一次发 3 个以上表情包刷屏
-- 用不存在的 sticker id（必须先 searchStickers 确认 ID 存在再用）
+=== 可用表情包列表（只能从下列 id 选，禁止编造）===
+${stickerListText}
 `;
 }
 

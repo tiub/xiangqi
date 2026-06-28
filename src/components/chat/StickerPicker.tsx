@@ -1,9 +1,9 @@
 'use client';
 
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X } from 'lucide-react';
+import { X, Search } from 'lucide-react';
 import { useTheme } from '@/components/theme/ThemeProvider';
 import type { Sticker } from '@/types';
 
@@ -14,9 +14,36 @@ interface StickerPickerProps {
   onClose: () => void;
   /** 锚点位置（按钮的相对位置）— 用 fixed 定位避免被父容器裁切 */
   anchorRect?: DOMRect | null;
+  /** 来自聊天输入框的初始搜索词 — 用户在输入框打字后点表情，picker 自动按这个词过滤 */
+  query?: string;
 }
 
 const CACHE_KEY_PREFIX = 'xiangqi_sticker_cache_';
+
+/**
+ * 客户端表情过滤 — 权重：label=3 / tags=2 / description=1 子串匹配，按 score 降序排列。
+ * query 为空时返回全部（保持原排序）。
+ */
+function filterStickersByQuery(stickers: Sticker[], q: string): Sticker[] {
+  const query = q.trim().toLowerCase();
+  if (!query) return stickers;
+
+  const scored = stickers.map(s => {
+    const label = s.label.toLowerCase();
+    const desc = (s.description || '').toLowerCase();
+    const tags = (s.tags || []).map(t => t.toLowerCase());
+    let score = 0;
+    if (label.includes(query)) score += 3;
+    if (tags.some(t => t.includes(query))) score += 2;
+    if (desc.includes(query)) score += 1;
+    return { s, score };
+  });
+
+  return scored
+    .filter(x => x.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .map(x => x.s);
+}
 
 export function StickerPicker({
   open,
@@ -24,12 +51,34 @@ export function StickerPicker({
   onSelect,
   onClose,
   anchorRect,
+  query = '',
 }: StickerPickerProps) {
   const { theme } = useTheme();
   const [stickers, setStickers] = useState<Sticker[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // 搜索词：初始/同步自外部 query（聊天输入框），用户可在 picker 里继续编辑
+  const [searchText, setSearchText] = useState('');
   const containerRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  // 外部 query 变化时同步到搜索框（用户在聊天输入框继续打字会实时反映到 picker）
+  useEffect(() => {
+    if (open) setSearchText(query);
+  }, [open, query]);
+
+  // 打开时自动聚焦搜索框
+  useEffect(() => {
+    if (open) {
+      const id = setTimeout(() => searchInputRef.current?.focus(), 50);
+      return () => clearTimeout(id);
+    }
+  }, [open]);
+
+  const filtered = useMemo(
+    () => filterStickersByQuery(stickers, searchText),
+    [stickers, searchText],
+  );
 
   // 拉 sticker 列表（带 ownerId 缓存键，避免切换主人时命中错误缓存）
   useEffect(() => {
@@ -180,25 +229,61 @@ export function StickerPicker({
             overflow: 'hidden',
           }}
         >
-          {/* 头部 */}
+          {/* 头部 — 搜索框 + 关闭按钮 */}
           <div
-            className="flex flex-shrink-0 items-center justify-between px-4 py-2.5"
+            className="flex flex-shrink-0 items-center gap-2 px-3 py-2"
             style={{ borderBottom: `1px solid ${theme.tokens.border}` }}
           >
-            <span
-              className="text-[12px] font-medium"
+            <div
+              className="flex flex-1 items-center gap-1.5"
               style={{
-                color: theme.tokens.textMuted,
-                letterSpacing: '0.06em',
-                fontFamily: theme.fonts.heading,
+                padding: '4px 8px',
+                borderRadius: '6px',
+                backgroundColor: theme.tokens.backgroundSecondary,
               }}
             >
-              表情
-            </span>
+              <Search size={13} style={{ color: theme.tokens.textMuted, flexShrink: 0 }} />
+              <input
+                ref={searchInputRef}
+                value={searchText}
+                onChange={(e) => setSearchText(e.target.value)}
+                placeholder="搜索表情（名称 / 关键词 / 描述）"
+                style={{
+                  flex: 1,
+                  width: '100%',
+                  border: 'none',
+                  outline: 'none',
+                  background: 'transparent',
+                  color: theme.tokens.text,
+                  fontSize: '12.5px',
+                  fontFamily: 'var(--font-body)',
+                  padding: 0,
+                }}
+              />
+              {searchText && (
+                <button
+                  onClick={() => setSearchText('')}
+                  aria-label="清除搜索"
+                  style={{
+                    border: 'none',
+                    background: 'transparent',
+                    color: theme.tokens.textMuted,
+                    cursor: 'pointer',
+                    padding: 0,
+                    display: 'flex',
+                    alignItems: 'center',
+                  }}
+                  onMouseEnter={(e) => { e.currentTarget.style.color = theme.tokens.text; }}
+                  onMouseLeave={(e) => { e.currentTarget.style.color = theme.tokens.textMuted; }}
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </div>
             <button
               onClick={onClose}
               aria-label="关闭"
-              className="flex items-center justify-center transition-colors"
+              className="flex flex-shrink-0 items-center justify-center transition-colors"
               style={{
                 width: '22px',
                 height: '22px',
@@ -241,6 +326,24 @@ export function StickerPicker({
                 还没有可用表情
               </div>
             )}
+            {stickers.length > 0 && filtered.length === 0 && !loading && !error && (
+              <div className="flex h-full flex-col items-center justify-center gap-1 text-[12px]" style={{ color: theme.tokens.textMuted }}>
+                <span>没找到匹配的表情</span>
+                <button
+                  onClick={() => setSearchText('')}
+                  style={{
+                    border: 'none',
+                    background: 'transparent',
+                    color: theme.tokens.primary,
+                    cursor: 'pointer',
+                    fontSize: '11px',
+                    padding: 0,
+                  }}
+                >
+                  清除搜索
+                </button>
+              </div>
+            )}
             <div
               style={{
                 display: 'grid',
@@ -248,7 +351,7 @@ export function StickerPicker({
                 gap: '4px',
               }}
             >
-              {stickers.map(s => (
+              {filtered.map(s => (
                 <button
                   key={s.id}
                   onClick={() => handlePick(s)}

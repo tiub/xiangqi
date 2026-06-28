@@ -3,12 +3,12 @@ import { getOwnerSession } from '@/lib/auth/session';
 import { db } from '@/lib/db';
 import { conversations, messages, users } from '@/lib/db/schema';
 import { eq, and } from 'drizzle-orm';
-import { streamChat, chatCompleteWithTools, type ChatMessage, type ToolDefinition } from '@/lib/ai/llm';
+import { streamChat, chatComplete } from '@/lib/ai/llm';
 import { buildSelfChatMessages, type SelfChatContext } from '@/lib/ai/prompts/self-chat';
 import { buildAvatarChatMessages, type AvatarChatContext } from '@/lib/ai/prompts/avatar-chat';
 import { getUserProfile, extractAndUpdateProfile } from '@/lib/ai/profile-engine';
 import { parseMessageSegments, type ParsedSegment } from '@/lib/ai/message-protocol';
-import { searchStickers, getStickerById } from '@/lib/ai/sticker-store';
+import { listStickersForOwner, getStickerById } from '@/lib/ai/sticker-store';
 import { getRealisticDelay } from '@/lib/utils';
 import type { MessageMetadata } from '@/types';
 
@@ -63,29 +63,12 @@ function clearReplyTimer(conversationId: string) {
   replyTimers.delete(conversationId);
 }
 
-// ===== AI 表情包工具定义 =====
-// searchStickers: 让 LLM 在不知道有哪些表情可用时主动查询，避免凭空编造 sticker id
-const stickerTools: ToolDefinition[] = [
-  {
-    type: 'function',
-    function: {
-      name: 'searchStickers',
-      description:
-        '搜索可用的表情包。当回复想配一个表情（如笑、感动、安慰、惊讶等）但不确定有哪些表情可用时调用。返回候选列表，从中选一个 id 用于 <sticker id="..."/> 输出。',
-      parameters: {
-        type: 'object',
-        properties: {
-          query: {
-            type: 'string',
-            description: '想表达的情绪或场景关键词，如"开心"、"打招呼"、"安慰对方"、"惊讶"',
-          },
-        },
-        required: ['query'],
-      },
-    },
-  },
-];
-
+// avatar_chat 走非流式（无 tool calling）：
+// 实测该模型在多轮聊天里不可靠地原生调工具（会被历史污染带成"文本演工具"，
+// 例如把 [工具] getSkill [参数]...[结果] 当作正文输出），故改为：
+// - 表情包规则常驻系统提示词（assembleSkills）
+// - 该主人可用的全部表情包清单动态注入系统提示词（listStickersForOwner）
+// 模型有 ground-truth id 列表 → 无需 searchStickers；规则常驻 → 无需 getSkill。
 async function runAvatarReply(conversationId: string) {
   replyTimers.delete(conversationId);
 
@@ -131,49 +114,27 @@ async function runAvatarReply(conversationId: string) {
   // LLM 看到两条相同的 user 消息 → 误以为访客复读
   const recentMessages = history.filter(m => m.id !== lastUserMsg.id);
 
+  // 该主人可用的全部表情包（预设 + 私域）— 注入系统提示词做 ground-truth id 清单。
+  // ownerId 必须在查询前确定；私域表情才能被该主人的分身用到。
+  const ownerId = conv.userId;
+  const availableStickers = await listStickersForOwner(ownerId);
+
   const avatarContext: AvatarChatContext = {
     profile,
     ownerName,
     intimacyLevel: 0.3,
     recentMessages,
+    availableStickers: availableStickers.map(s => ({
+      id: s.id,
+      label: s.label,
+      description: s.description,
+    })),
   };
   const promptMessages = buildAvatarChatMessages(avatarContext, lastUserMsg.content);
 
-  // avatar_chat 走非流式 + tool calling：LLM 可能先调 searchStickers 拿候选，
-  // 然后输出最终回复（含 <msg>...</msg> 和 <sticker id="..."/> 标签）。
-  // tool handler 在此闭包内引用 conv.userId —— 主人私域表情才能被搜到。
-  const ownerId = conv.userId;
-  const chatMessages: ChatMessage[] = promptMessages.map(m => ({
-    role: m.role as ChatMessage['role'],
-    content: m.content,
-  }));
-
-  const fullContent = await chatCompleteWithTools(
-    chatMessages,
-    stickerTools,
-    async (name, argsJson) => {
-      if (name !== 'searchStickers') return JSON.stringify({ error: 'unknown tool' });
-      let query = '';
-      try {
-        const args = JSON.parse(argsJson);
-        query = typeof args.query === 'string' ? args.query : '';
-      } catch {
-        return JSON.stringify({ error: 'invalid args' });
-      }
-      const hits = await searchStickers(query, ownerId);
-      // 只回必要字段，避免 token 浪费
-      return JSON.stringify({
-        count: hits.length,
-        stickers: hits.map(h => ({
-          id: h.id,
-          label: h.label,
-          description: h.description,
-          tags: h.tags,
-          kind: h.kind,
-        })),
-      });
-    },
-  );
+  // avatar_chat 走非流式（无 tool calling）：表情包规则常驻系统提示词 +
+  // ground-truth id 清单注入，模型直接从清单选 id，无需调任何工具。
+  const fullContent = await chatComplete({ messages: promptMessages });
 
   // ===== 节奏协议 Phase 2: <msg> 拆分 + Phase 3: <sticker> 表情 =====
   // parseMessageSegments 同时识别 <msg> 文字段和 <sticker id="..."/> 自闭合段。

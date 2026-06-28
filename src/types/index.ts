@@ -293,3 +293,23 @@ export interface Sticker {
   sortOrder: number;
   createdAt: Date;
 }
+
+// ====== 表情包压缩包（导入/导出清单） ======
+// 一个 zip = manifest.json + images/<file>。manifest 自描述每张图对应什么元数据。
+
+export interface StickerPackEntry {
+  kind: StickerKind;
+  /** image: zip 内相对路径（如 images/abc.png）；emoji: 不用 */
+  file?: string;
+  /** emoji: emoji 字符（如 😊）；image: 不用 */
+  src?: string;
+  label: string;
+  description: string;
+  tags: string[];
+}
+
+export interface StickerPackManifest {
+  version: number;
+  exportedAt?: string;
+  stickers: StickerPackEntry[];
+}
